@@ -36,7 +36,7 @@ public class PaymentService {
                     "Оплата доставки #" + event.getDeliveryId(),
                     Map.of(
                             "delivery_id", event.getDeliveryId().toString(),
-                            "sender_id", event.getDeliveryId().toString()
+                            "sender_id", event.getSenderId().toString()
                     )
             );
             YooKassaPaymentResponse response = yokassaClient.createPayment(request);
@@ -53,12 +53,17 @@ public class PaymentService {
             paymentRepository.save(payment);
             log.info("Payment saved successfully");
             PaymentEventDto paymentDto = new PaymentEventDto(event.getSenderId(), response.confirmation().confirmationUrl(), event.getDeliveryId());
-            log.info("SENDING PaymentEventDto: userId={}, url={}, deliveryId={}",
-                    paymentDto.getUserId(), paymentDto.getConfirmationUrl(), paymentDto.getDeliveryId());
-            kafkaTemplate.send("payment-notification", paymentDto);
-            log.info("PAYMENT-SERVICE: Payment confirmation url sent to kafka, {}", paymentDto.getClass());
+            kafkaTemplate.send("payment-notification", event.getDeliveryId().toString(), paymentDto)
+                    .whenComplete((result, failure) -> {
+                        if (failure != null) {
+                            log.error("Payment notification publish failed for delivery {}",
+                                    event.getDeliveryId(), failure);
+                            return;
+                        }
+                        log.debug("Kafka acknowledged payment notification for delivery {}", event.getDeliveryId());
+                    });
         } catch (Exception e){
-            log.error("Failed to create payment for delivery: {}", event.getDeliveryId());
+            log.error("Failed to create payment or enqueue notification for delivery {}", event.getDeliveryId(), e);
         }
     }
 

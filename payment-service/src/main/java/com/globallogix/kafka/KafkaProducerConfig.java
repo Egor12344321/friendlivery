@@ -4,6 +4,7 @@ package com.globallogix.kafka;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.kafka.clients.producer.ProducerConfig;
 import org.apache.kafka.common.serialization.StringSerializer;
+import org.springframework.beans.factory.annotation.Value;
 import com.globallogix.kafka.events.PaymentEventDto;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -19,10 +20,13 @@ import java.util.Map;
 public class KafkaProducerConfig {
     @Bean
     public ProducerFactory<String, PaymentEventDto> producerFactory(
-            ObjectMapper objectMapper
+            ObjectMapper objectMapper,
+            @Value("${spring.kafka.bootstrap-servers:kafka:9092}") String bootstrapServers
     ) {
         Map<String, Object> configProperties = new HashMap<>();
-        configProperties.put(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, "kafka:9092");
+        configProperties.put(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers);
+        configProperties.put(ProducerConfig.ACKS_CONFIG, "all");
+        configProperties.put(ProducerConfig.ENABLE_IDEMPOTENCE_CONFIG, true);
 
         JsonSerializer<PaymentEventDto> serializer = new JsonSerializer<>(objectMapper);
 
