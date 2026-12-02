@@ -1,0 +1,80 @@
+package com.globallogix.payment;
+
+import com.globallogix.repository.PaymentRepository;
+import com.globallogix.service.PaymentNotificationPublisher;
+import com.globallogix.service.PaymentOperations;
+import com.globallogix.service.PaymentProvider;
+import com.globallogix.service.PaymentService;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase;
+import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.math.BigDecimal;
+import java.util.Map;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.TimeUnit;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+@EnabledIfSystemProperty(named = "payment.test.jdbc-url", matches = "jdbc:postgresql:.*")
+@DataJpaTest(properties = "spring.datasource.url=${payment.test.jdbc-url}")
+@AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
+@Import(PaymentService.class)
+@Transactional(propagation = Propagation.NOT_SUPPORTED)
+class ConcurrentPaymentCreationTest {
+
+    @Autowired
+    private PaymentOperations service;
+
+    @Autowired
+    private PaymentRepository payments;
+
+    @MockitoBean
+    private PaymentProvider provider;
+
+    @MockitoBean
+    private PaymentNotificationPublisher notifications;
+
+    @Test
+    void simultaneousAttemptsCreateOnePayment() throws Exception {
+        long deliveryId = ThreadLocalRandom.current().nextLong(1, Long.MAX_VALUE);
+        var amount = new BigDecimal("350.00");
+        String operationKey = "payment:create:" + deliveryId;
+        String description = "Оплата доставки #" + deliveryId;
+        var metadata = Map.of("delivery_id", Long.toString(deliveryId), "sender_id", "7");
+        String link = "https://example.test/confirm";
+        when(provider.createPayment(operationKey, amount, description, metadata))
+                .thenReturn(new PaymentProvider.Confirmation("external-42", link, description));
+
+        var barrier = new CyclicBarrier(2);
+        Callable<Void> attempt = () -> {
+            barrier.await(10, TimeUnit.SECONDS);
+            service.createPayment(deliveryId, 7L, amount);
+            return null;
+        };
+        try (var workers = Executors.newFixedThreadPool(2)) {
+            var first = workers.submit(attempt);
+            var second = workers.submit(attempt);
+
+            first.get(10, TimeUnit.SECONDS);
+            second.get(10, TimeUnit.SECONDS);
+
+            assertEquals("external-42", payments.findByDeliveryId(deliveryId).orElseThrow().getExternalId());
+            verify(provider).createPayment(operationKey, amount, description, metadata);
+            verify(notifications).publishPaymentLink(7L, link, deliveryId);
+        } finally {
+            payments.findByDeliveryId(deliveryId).ifPresent(payments::delete);
+        }
+    }
+}

@@ -5,7 +5,7 @@ import java.util.Map;
 
 public interface PaymentProvider {
 
-    Confirmation createPayment(BigDecimal amount, String description, Map<String, String> metadata);
+    Confirmation createPayment(String operationKey, BigDecimal amount, String description, Map<String, String> metadata);
 
     void capturePayment(String paymentId, BigDecimal amount);
 

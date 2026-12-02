@@ -7,6 +7,7 @@ import com.globallogix.dto.YooKassaPaymentResponse;
 import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.UUID;
 
@@ -15,20 +16,19 @@ import java.util.UUID;
 public class YokassaClient implements PaymentProvider {
 
     @Override
-    public Confirmation createPayment(BigDecimal amount, String description, Map<String, String> metadata) {
+    public Confirmation createPayment(String operationKey, BigDecimal amount, String description,
+                                      Map<String, String> metadata) {
         YooKassaPaymentRequest request = new YooKassaPaymentRequest(amount,
                 new YooKassaPaymentRequest.Confirmation("redirect", "https://friendlivery.ru/success"),
                 description, metadata);
-        YooKassaPaymentResponse response = createPayment(request);
+        YooKassaPaymentResponse response = createPayment(operationKey, request);
         return new Confirmation(response.id(), response.confirmation().confirmationUrl(), response.description());
     }
 
-    public YooKassaPaymentResponse createPayment(YooKassaPaymentRequest request) {
+    private YooKassaPaymentResponse createPayment(String operationKey, YooKassaPaymentRequest request) {
         log.info("Creating payment in YooKassa: {}", request.description());
 
-
-
-        String externalId = "yk_" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
+        String externalId = "yk_" + UUID.nameUUIDFromBytes(operationKey.getBytes(StandardCharsets.UTF_8));
         String confirmationUrl = "http://localhost:8080/mock/yookassa/payment/" + externalId;
 
         return new YooKassaPaymentResponse(

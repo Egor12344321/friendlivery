@@ -8,6 +8,10 @@ import com.globallogix.entity.Payment;
 import com.globallogix.entity.PaymentStatus;
 import com.globallogix.repository.PaymentRepository;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.math.BigDecimal;
 import java.util.Map;
@@ -22,29 +26,39 @@ public class PaymentService implements PaymentOperations {
     private final PaymentNotificationPublisher notificationPublisher;
 
     @Override
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void createPayment(Long deliveryId, Long senderId, BigDecimal amount) {
-        log.info("Creating payment");
-
-        try{
-            PaymentProvider.Confirmation response = paymentProvider.createPayment(amount,
-                    "Оплата доставки #" + deliveryId,
-                    Map.of("delivery_id", deliveryId.toString(), "sender_id", deliveryId.toString()));
-            Payment payment = Payment.builder()
-                    .deliveryId(deliveryId)
-                    .senderId(senderId)
-                    .amount(amount)
-                    .status(PaymentStatus.PENDING)
-                    .externalId(response.id())
-                    .confirmationUrl(response.confirmationUrl())
-                    .description(response.description())
-                    .build();
-
-            paymentRepository.save(payment);
-            log.info("Payment saved successfully");
-            notificationPublisher.publishPaymentLink(senderId, response.confirmationUrl(), deliveryId);
-        } catch (Exception e){
-            log.error("Failed to create payment for delivery: {}", deliveryId);
+        // A row lock cannot protect the first request before a payment exists.
+        paymentRepository.lockPaymentCreation(deliveryId);
+        Payment existingPayment = paymentRepository.findByDeliveryId(deliveryId).orElse(null);
+        if (existingPayment != null) {
+            if (!existingPayment.getSenderId().equals(senderId) || existingPayment.getAmount().compareTo(amount) != 0) {
+                throw new IllegalArgumentException("Payment details differ for delivery: " + deliveryId);
+            }
+            return;
         }
+
+        String operationKey = "payment:create:" + deliveryId;
+        PaymentProvider.Confirmation response = paymentProvider.createPayment(operationKey, amount,
+                "Оплата доставки #" + deliveryId,
+                Map.of("delivery_id", deliveryId.toString(), "sender_id", senderId.toString()));
+        Payment payment = Payment.builder()
+                .deliveryId(deliveryId)
+                .senderId(senderId)
+                .amount(amount)
+                .status(PaymentStatus.PENDING)
+                .externalId(response.id())
+                .confirmationUrl(response.confirmationUrl())
+                .description(response.description())
+                .build();
+        paymentRepository.save(payment);
+
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                notificationPublisher.publishPaymentLink(senderId, response.confirmationUrl(), deliveryId);
+            }
+        });
     }
 
 

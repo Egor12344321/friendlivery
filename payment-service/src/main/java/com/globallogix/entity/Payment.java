@@ -24,7 +24,7 @@ public class Payment {
     @Column(unique = true, nullable = false)
     private String paymentId;
 
-    @Column(nullable = false)
+    @Column(nullable = false, unique = true)
     private Long deliveryId;
 
     @Column(nullable = false)
