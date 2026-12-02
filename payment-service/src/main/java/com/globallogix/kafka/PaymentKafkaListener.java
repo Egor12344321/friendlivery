@@ -15,41 +15,22 @@ public class PaymentKafkaListener {
 
     @KafkaListener(topics = "delivery.handover.confirmed")
     public void handleHandoverConfirmed(ConsumerRecord<String, DeliveryEventDto> record) {
-        try {
-            DeliveryEventDto event = record.value();
-            log.debug("Handling payment creation: deliveryId={}", event.getDeliveryId());
-            paymentService.createPayment(event.getDeliveryId(), event.getSenderId(), event.getPrice());
-        } catch (Exception e) {
-            logProcessingFailure(record, e);
-        }
+        DeliveryEventDto event = record.value();
+        log.debug("Handling payment creation: deliveryId={}", event.getDeliveryId());
+        paymentService.createPayment(event.getDeliveryId(), event.getSenderId(), event.getPrice());
     }
 
     @KafkaListener(topics = "delivery.completed")
     public void handleDeliveryCompleted(ConsumerRecord<String, DeliveryEventDto> record) {
-        try {
-            DeliveryEventDto event = record.value();
-            log.debug("Handling capture and courier payout: deliveryId={}", event.getDeliveryId());
-            paymentService.captureFunds(event.getDeliveryId(), event.getCourierId(), event.getPrice());
-        } catch (Exception e) {
-            logProcessingFailure(record, e);
-        }
+        DeliveryEventDto event = record.value();
+        log.debug("Handling capture and courier payout: deliveryId={}", event.getDeliveryId());
+        paymentService.captureFunds(event.getDeliveryId(), event.getCourierId(), event.getPrice());
     }
 
     @KafkaListener(topics = "delivery.cancelled")
     public void handleDeliveryCancelled(ConsumerRecord<String, DeliveryEventDto> record) {
-        try {
-            DeliveryEventDto event = record.value();
-            log.debug("Handling payment cancellation or refund: deliveryId={}", event.getDeliveryId());
-            paymentService.refundFunds(event.getDeliveryId(), event.getPrice());
-        } catch (Exception e) {
-            logProcessingFailure(record, e);
-        }
-    }
-
-    private void logProcessingFailure(ConsumerRecord<String, DeliveryEventDto> record, Exception failure) {
         DeliveryEventDto event = record.value();
-        Long deliveryId = event == null ? null : event.getDeliveryId();
-        log.error("Payment event failed: deliveryId={}, topic={}, partition={}, offset={}",
-                deliveryId, record.topic(), record.partition(), record.offset(), failure);
+        log.debug("Handling payment cancellation or refund: deliveryId={}", event.getDeliveryId());
+        paymentService.refundFunds(event.getDeliveryId(), event.getPrice());
     }
 }

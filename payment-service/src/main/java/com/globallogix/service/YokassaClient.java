@@ -49,13 +49,13 @@ public class YokassaClient implements PaymentProvider {
     }
 
     @Override
-    public void cancelPayment(String paymentId) {
-        log.info("CANCELLING payment: id={}", paymentId);
+    public void cancelPayment(String operationKey, String paymentId) {
+        log.info("CANCELLING payment: key={}, id={}", operationKey, paymentId);
     }
 
     @Override
-    public void refundPayment(String paymentId, BigDecimal amount) {
-        log.info("REFUNDING payment: id={}, amount={}", paymentId, amount);
+    public void refundPayment(String operationKey, String paymentId, BigDecimal amount) {
+        log.info("REFUNDING payment: key={}, id={}, amount={}", operationKey, paymentId, amount);
     }
 
     @Override

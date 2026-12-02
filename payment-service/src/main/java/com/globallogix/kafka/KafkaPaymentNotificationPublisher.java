@@ -13,7 +13,7 @@ import org.springframework.stereotype.Component;
 public class KafkaPaymentNotificationPublisher implements PaymentNotificationPublisher {
     private static final String TOPIC = "payment-notification";
 
-    private final KafkaTemplate<String, PaymentEventDto> kafkaTemplate;
+    private final KafkaTemplate<String, Object> kafkaTemplate;
 
     @Override
     public void publishPaymentLink(Long senderId, String confirmationUrl, Long deliveryId) {

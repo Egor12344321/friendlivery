@@ -19,6 +19,8 @@ import java.math.BigDecimal;
 import java.util.concurrent.CompletableFuture;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -29,7 +31,7 @@ class PaymentKafkaAdaptersTest {
     private PaymentOperations payments;
 
     @Mock
-    private KafkaTemplate<String, PaymentEventDto> kafkaTemplate;
+    private KafkaTemplate<String, Object> kafkaTemplate;
 
     @Test
     void mapsDeliveryEventsToPaymentOperations() {
@@ -51,11 +53,27 @@ class PaymentKafkaAdaptersTest {
     }
 
     @Test
+    void propagatesPaymentFailureToTheKafkaContainer() {
+        var amount = BigDecimal.valueOf(350);
+        var event = new DeliveryEventDto();
+        event.setDeliveryId(42L);
+        event.setCourierId(15L);
+        event.setPrice(amount);
+        var listener = new PaymentKafkaListener(payments);
+        var failure = new IllegalStateException("Temporary payout error");
+        doThrow(failure).when(payments).captureFunds(42L, 15L, amount);
+
+        assertThatThrownBy(() -> listener.handleDeliveryCompleted(
+                new ConsumerRecord<>("delivery.completed", 0, 0, null, event)))
+                .isSameAs(failure);
+    }
+
+    @Test
     void publishesPaymentLinkAndLogsSuccessAfterKafkaConfirmation(CapturedOutput output) {
         var publisher = new KafkaPaymentNotificationPublisher(kafkaTemplate);
         String confirmationUrl = "https://example.test/confirm";
         var event = new PaymentEventDto(7L, confirmationUrl, 42L);
-        var confirmation = new CompletableFuture<SendResult<String, PaymentEventDto>>();
+        var confirmation = new CompletableFuture<SendResult<String, Object>>();
         when(kafkaTemplate.send("payment-notification", event)).thenReturn(confirmation);
 
         publisher.publishPaymentLink(7L, confirmationUrl, 42L);

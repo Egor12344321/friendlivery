@@ -126,23 +126,15 @@ public class PaymentService implements PaymentOperations {
     @Override
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void refundFunds(Long deliveryId, BigDecimal amount) {
-        try {
-            Payment payment = findPaymentWithLock(deliveryId);
-
-            if (payment.getStatus() == PaymentStatus.PENDING) {
-                paymentProvider.cancelPayment(payment.getExternalId());
-                payment.setStatus(PaymentStatus.CANCELLED);
-                paymentRepository.save(payment);
-                afterCommit(() -> log.info("Payment cancelled: deliveryId={}", deliveryId));
-            } else if (payment.getStatus() == PaymentStatus.CAPTURED) {
-                paymentProvider.refundPayment(payment.getExternalId(), amount);
-                payment.setStatus(PaymentStatus.REFUNDED);
-                paymentRepository.save(payment);
-                afterCommit(() -> log.info("Payment refunded: deliveryId={}", deliveryId));
-            }
-
-        } catch (Exception e) {
-            log.error("Failed to refund funds for delivery: {}", deliveryId, e);
+        Payment payment = findPaymentWithLock(deliveryId);
+        if (payment.getStatus() == PaymentStatus.PENDING) {
+            paymentProvider.cancelPayment("payment:cancel:" + deliveryId, payment.getExternalId());
+            payment.setStatus(PaymentStatus.CANCELLED);
+            afterCommit(() -> log.info("Payment cancelled: deliveryId={}", deliveryId));
+        } else if (payment.getStatus() == PaymentStatus.CAPTURED) {
+            paymentProvider.refundPayment("payment:refund:" + deliveryId, payment.getExternalId(), amount);
+            payment.setStatus(PaymentStatus.REFUNDED);
+            afterCommit(() -> log.info("Payment refunded: deliveryId={}", deliveryId));
         }
     }
 

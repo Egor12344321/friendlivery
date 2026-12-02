@@ -127,4 +127,28 @@ class ConcurrentPaymentCreationTest {
             payments.deleteById(payment.getId());
         }
     }
+
+    @Test
+    void failedRefundKeepsTheCapturedStateAndReusesTheOperationKey() {
+        long deliveryId = ThreadLocalRandom.current().nextLong(1, Long.MAX_VALUE);
+        var amount = new BigDecimal("350.00");
+        var payment = payments.save(Payment.builder().deliveryId(deliveryId).senderId(7L)
+                .amount(amount).status(PaymentStatus.CAPTURED).externalId("external-42").build());
+        String operationKey = "payment:refund:" + deliveryId;
+        doThrow(new IllegalStateException("Temporary refund error")).doNothing()
+                .when(provider).refundPayment(operationKey, "external-42", amount);
+
+        try {
+            assertThrows(IllegalStateException.class, () -> service.refundFunds(deliveryId, amount));
+            assertEquals(PaymentStatus.CAPTURED, payments.findById(payment.getId()).orElseThrow().getStatus());
+
+            service.refundFunds(deliveryId, amount);
+            service.refundFunds(deliveryId, amount);
+
+            assertEquals(PaymentStatus.REFUNDED, payments.findById(payment.getId()).orElseThrow().getStatus());
+            verify(provider, times(2)).refundPayment(operationKey, "external-42", amount);
+        } finally {
+            payments.deleteById(payment.getId());
+        }
+    }
 }

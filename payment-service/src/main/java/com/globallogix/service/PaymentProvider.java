@@ -9,9 +9,9 @@ public interface PaymentProvider {
 
     void capturePayment(String operationKey, String paymentId, BigDecimal amount);
 
-    void cancelPayment(String paymentId);
+    void cancelPayment(String operationKey, String paymentId);
 
-    void refundPayment(String paymentId, BigDecimal amount);
+    void refundPayment(String operationKey, String paymentId, BigDecimal amount);
 
     void payoutToCourier(String operationKey, Long courierId, BigDecimal amount);
 
