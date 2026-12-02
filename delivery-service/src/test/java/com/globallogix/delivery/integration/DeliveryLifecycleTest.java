@@ -1,0 +1,232 @@
+package com.globallogix.delivery.integration;
+
+import com.globallogix.delivery.aop.GeoAspect;
+import com.globallogix.delivery.client.IpApiClient;
+import com.globallogix.delivery.config.GeoAuditConfig;
+import com.globallogix.delivery.dto.response.DeliveryResponse;
+import com.globallogix.delivery.entity.Delivery;
+import com.globallogix.delivery.entity.DeliveryStatus;
+import com.globallogix.delivery.exceptions.custom_exceptions.DeliveryNotAvailableException;
+import com.globallogix.delivery.repository.DeliveryRepository;
+import com.globallogix.delivery.service.DeliveryAssignmentService;
+import com.globallogix.delivery.service.EventPublisher;
+import org.hibernate.resource.jdbc.spi.StatementInspector;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.autoconfigure.orm.jpa.HibernatePropertiesCustomizer;
+import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase;
+import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.EnableAspectJAutoProxy;
+import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
+
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.Locale;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.Mockito.timeout;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
+import static org.mockito.Mockito.when;
+
+@DataJpaTest(properties = {
+        // Override with a disposable PostgreSQL database to exercise its locking behavior.
+        "spring.datasource.url=${DELIVERY_TEST_JDBC_URL:jdbc:h2:mem:delivery_lifecycle;MODE=PostgreSQL;DB_CLOSE_DELAY=-1}",
+        "spring.datasource.username=${DELIVERY_TEST_JDBC_USER:sa}",
+        "spring.datasource.password=${DELIVERY_TEST_JDBC_PASSWORD:}",
+        "spring.datasource.hikari.connection-init-sql=CREATE SCHEMA IF NOT EXISTS delivery_schema",
+        "spring.flyway.enabled=false",
+        "spring.jpa.hibernate.ddl-auto=create-drop"
+}, showSql = false)
+@AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
+@Import({DeliveryAssignmentService.class, GeoAspect.class, GeoAuditConfig.class, DeliveryLifecycleTest.TestConfig.class})
+@Transactional(propagation = Propagation.NOT_SUPPORTED)
+class DeliveryLifecycleTest {
+
+    private static final long SENDER_ID = 101L;
+    private static final long COURIER_ID = 201L;
+
+    @Autowired private DeliveryAssignmentService service;
+    @Autowired private DeliveryRepository repository;
+    @Autowired private JdbcTemplate jdbc;
+    @Autowired private PlatformTransactionManager transactionManager;
+    @Autowired private DeliveryUpdates deliveryUpdates;
+
+    @MockitoBean private EventPublisher eventPublisher;
+    @MockitoBean private IpApiClient ipApiClient;
+
+    @DynamicPropertySource
+    static void configureDialect(DynamicPropertyRegistry properties) {
+        String testUrl = System.getenv("DELIVERY_TEST_JDBC_URL");
+        if (testUrl == null || testUrl.startsWith("jdbc:h2:")) {
+            properties.add("spring.jpa.properties.hibernate.dialect", () -> "org.hibernate.dialect.H2Dialect");
+        }
+    }
+
+    @AfterEach
+    void cleanUp() {
+        RequestContextHolder.resetRequestAttributes();
+        repository.deleteAll();
+    }
+
+    @Test
+    void concurrentAssignmentsPersistOneCourierAndPublishOneEvent() throws Exception {
+        Long id = createDelivery(DeliveryStatus.SEARCHING, null).getId();
+        var executor = Executors.newFixedThreadPool(2);
+        var attempts = new ArrayList<Future<DeliveryResponse>>();
+        var bothUpdating = new CountDownLatch(2);
+        deliveryUpdates.watch(bothUpdating);
+
+        try {
+            new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+                // Queue both writes before releasing the row so the race is reproducible.
+                jdbc.queryForObject("select id from delivery_schema.deliveries where id = ? for update", Long.class, id);
+                attempts.add(executor.submit(() -> service.assignToDelivery(COURIER_ID, id)));
+                attempts.add(executor.submit(() -> service.assignToDelivery(COURIER_ID + 1, id)));
+                try {
+                    assertThat(bothUpdating.await(10, TimeUnit.SECONDS)).isTrue();
+                } catch (InterruptedException exception) {
+                    Thread.currentThread().interrupt();
+                    throw new AssertionError(exception);
+                }
+            });
+
+            var successes = new ArrayList<DeliveryResponse>();
+            var failures = new ArrayList<Throwable>();
+            for (Future<DeliveryResponse> attempt : attempts) {
+                try {
+                    successes.add(attempt.get(10, TimeUnit.SECONDS));
+                } catch (ExecutionException exception) {
+                    failures.add(exception.getCause());
+                }
+            }
+
+            assertThat(successes).hasSize(1);
+            assertThat(failures).singleElement().isInstanceOf(DeliveryNotAvailableException.class);
+            Delivery persisted = repository.findById(id).orElseThrow();
+            assertThat(persisted.getStatus()).isEqualTo(DeliveryStatus.COURIER_FOUND);
+            assertThat(persisted.getCourierId()).isEqualTo(successes.getFirst().courierId());
+            verify(eventPublisher).sendDeliveryAssigned(argThat(delivery ->
+                    id.equals(delivery.getId()) && persisted.getCourierId().equals(delivery.getCourierId())));
+            verifyNoMoreInteractions(eventPublisher);
+        } finally {
+            deliveryUpdates.watch(null);
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void rejectsDeliveryConfirmationBeforeTheCourierArrives() {
+        setRequestHeaders();
+        Long id = createDelivery(DeliveryStatus.IN_PROGRESS, COURIER_ID).getId();
+
+        assertThatThrownBy(() -> service.confirmArriveDelivery(id, SENDER_ID))
+                .isInstanceOf(DeliveryNotAvailableException.class);
+
+        assertThat(repository.findById(id).orElseThrow().getStatus()).isEqualTo(DeliveryStatus.IN_PROGRESS);
+        verifyNoInteractions(eventPublisher);
+    }
+
+    @Test
+    void confirmsHandoverEvenWhenGeolocationFails() {
+        setRequestHeaders();
+        Long id = createDelivery(DeliveryStatus.COURIER_FOUND, COURIER_ID).getId();
+        when(ipApiClient.getUserLocationByIp("192.0.2.1", Long.toString(SENDER_ID)))
+                .thenThrow(new IllegalStateException("Geolocation unavailable"));
+
+        DeliveryResponse result = service.confirmDeliveryBySender(id, SENDER_ID);
+
+        assertThat(result).isNotNull();
+        assertThat(result.id()).isEqualTo(id);
+        assertThat(result.status()).isEqualTo(DeliveryStatus.PICKUP_PENDING);
+        assertThat(repository.findById(id).orElseThrow().getStatus()).isEqualTo(DeliveryStatus.PICKUP_PENDING);
+        verify(ipApiClient, timeout(5000)).getUserLocationByIp("192.0.2.1", Long.toString(SENDER_ID));
+    }
+
+    @Test
+    void doesNotPublishHandoverWhenItsTransactionRollsBack() {
+        Long id = createDelivery(DeliveryStatus.COURIER_FOUND, COURIER_ID).getId();
+
+        new TransactionTemplate(transactionManager).executeWithoutResult(transaction -> {
+            service.confirmDeliveryBySender(id, SENDER_ID);
+            transaction.setRollbackOnly();
+        });
+
+        assertThat(repository.findById(id).orElseThrow().getStatus()).isEqualTo(DeliveryStatus.COURIER_FOUND);
+        verifyNoInteractions(eventPublisher);
+    }
+
+    private void setRequestHeaders() {
+        var request = new MockHttpServletRequest();
+        request.addHeader("X-Client-IP", "192.0.2.1");
+        request.addHeader("X-User-Id", Long.toString(SENDER_ID));
+        RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
+    }
+
+    private Delivery createDelivery(DeliveryStatus status, Long courierId) {
+        LocalDate date = LocalDate.of(2026, 12, 3);
+        return repository.saveAndFlush(Delivery.builder()
+                .senderId(SENDER_ID)
+                .courierId(courierId)
+                .status(status)
+                .fromAirport("SVO")
+                .toAirport("JFK")
+                .weight(1.0)
+                .desiredDate(date)
+                .deliveryDeadline(date.plusDays(2))
+                .build());
+    }
+
+    @TestConfiguration(proxyBeanMethods = false)
+    @EnableAspectJAutoProxy
+    static class TestConfig {
+        @Bean
+        DeliveryUpdates deliveryUpdates() {
+            return new DeliveryUpdates();
+        }
+
+        @Bean
+        HibernatePropertiesCustomizer registerUpdateInspector(DeliveryUpdates inspector) {
+            return properties -> properties.put("hibernate.session_factory.statement_inspector", inspector);
+        }
+    }
+
+    static class DeliveryUpdates implements StatementInspector {
+        private volatile CountDownLatch pendingUpdates;
+
+        void watch(CountDownLatch pendingUpdates) {
+            this.pendingUpdates = pendingUpdates;
+        }
+
+        @Override
+        public String inspect(String sql) {
+            CountDownLatch updates = pendingUpdates;
+            if (updates != null && sql.toLowerCase(Locale.ROOT).startsWith("update delivery_schema.deliveries ")) {
+                updates.countDown();
+            }
+            return sql;
+        }
+    }
+}
