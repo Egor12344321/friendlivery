@@ -4,6 +4,7 @@ import com.globallogix.delivery.dto.response.DeliveryResponse;
 import com.globallogix.delivery.entity.Delivery;
 import com.globallogix.delivery.entity.DeliveryStatus;
 import com.globallogix.delivery.exceptions.custom_exceptions.DeliveryNotAvailableException;
+import com.globallogix.delivery.exceptions.custom_exceptions.DeliveryNotFoundException;
 import com.globallogix.delivery.repository.DeliveryRepository;
 import com.globallogix.delivery.service.DeliveryAssignmentService;
 import com.globallogix.delivery.service.EventPublisher;
@@ -12,7 +13,10 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import java.time.LocalDateTime;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -47,21 +51,26 @@ class DeliveryAssignmentServiceTest {
         Long deliveryId = 1L;
         Long courierId = 555L;
 
-        Delivery delivery = createTestDelivery(deliveryId, DeliveryStatus.SEARCHING, 123L, null);
         Delivery updatedDelivery = createTestDelivery(deliveryId, DeliveryStatus.COURIER_FOUND, 123L, courierId);
 
-        when(deliveryRepository.findById(deliveryId)).thenReturn(Optional.of(delivery));
-        when(deliveryRepository.save(any(Delivery.class))).thenReturn(updatedDelivery);
+        when(deliveryRepository.assignIfSearching(eq(deliveryId), eq(courierId), eq(DeliveryStatus.SEARCHING),
+                eq(DeliveryStatus.COURIER_FOUND), any(LocalDateTime.class))).thenReturn(1);
+        when(deliveryRepository.findById(deliveryId)).thenReturn(Optional.of(updatedDelivery));
 
-        DeliveryResponse result = deliveryAssignmentService.assignToDelivery(courierId, deliveryId);
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            DeliveryResponse result = deliveryAssignmentService.assignToDelivery(courierId, deliveryId);
 
-        assertNotNull(result);
-        assertEquals(courierId, result.courierId());
-        assertEquals(DeliveryStatus.COURIER_FOUND, result.status());
+            assertNotNull(result);
+            assertEquals(courierId, result.courierId());
+            assertEquals(DeliveryStatus.COURIER_FOUND, result.status());
 
-        verify(deliveryRepository).findById(deliveryId);
-        verify(deliveryRepository).save(any(Delivery.class));
-        verify(eventPublisher).sendDeliveryAssigned(delivery);
+            verifyNoInteractions(eventPublisher);
+            TransactionSynchronizationManager.getSynchronizations().forEach(TransactionSynchronization::afterCommit);
+            verify(eventPublisher).sendDeliveryAssigned(updatedDelivery);
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
     }
 
     @Test
@@ -71,11 +80,10 @@ class DeliveryAssignmentServiceTest {
 
         when(deliveryRepository.findById(deliveryId)).thenReturn(Optional.empty());
 
-        assertThrows(RuntimeException.class, () ->
+        assertThrows(DeliveryNotFoundException.class, () ->
                 deliveryAssignmentService.assignToDelivery(courierId, deliveryId));
 
-        verify(deliveryRepository).findById(deliveryId);
-        verify(deliveryRepository, never()).save(any());
+        verifyNoInteractions(eventPublisher);
     }
 
     @Test
@@ -90,8 +98,7 @@ class DeliveryAssignmentServiceTest {
         assertThrows(DeliveryNotAvailableException.class, () ->
                 deliveryAssignmentService.assignToDelivery(courierId, deliveryId));
 
-        verify(deliveryRepository).findById(deliveryId);
-        verify(deliveryRepository, never()).save(any());
+        verifyNoInteractions(eventPublisher);
     }
 
     @Test

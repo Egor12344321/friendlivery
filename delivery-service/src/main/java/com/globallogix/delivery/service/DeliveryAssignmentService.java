@@ -12,6 +12,9 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.util.Assert;
 
 import java.time.LocalDateTime;
 
@@ -24,23 +27,24 @@ public class DeliveryAssignmentService {
 
 
     @Transactional
-    public DeliveryResponse assignToDelivery(Long courierId, Long deliveryId){
-        log.info("Assign to delivery started");
+    public DeliveryResponse assignToDelivery(Long courierId, Long deliveryId) {
+        Assert.notNull(courierId, "Courier ID is required");
+        int updated = deliveryRepository.assignIfSearching(deliveryId, courierId, DeliveryStatus.SEARCHING,
+                DeliveryStatus.COURIER_FOUND, LocalDateTime.now());
         Delivery delivery = deliveryRepository.findById(deliveryId)
-                .orElseThrow(() -> new RuntimeException("Delivery not found"));
+                .orElseThrow(() -> new DeliveryNotFoundException("Delivery not found"));
 
-        if (delivery.getStatus() != DeliveryStatus.SEARCHING || delivery.getCourierId() != null) {
+        if (updated == 0) {
             throw new DeliveryNotAvailableException("Delivery is not available to assign");
         }
 
-        delivery.setCourierId(courierId);
-        delivery.setStatus(DeliveryStatus.COURIER_FOUND);
-        delivery.setUpdatedAt(LocalDateTime.now());
-
-        Delivery updatedDelivery = deliveryRepository.save(delivery);
-        eventPublisher.sendDeliveryAssigned(delivery);
-        log.info("Delivery saved to db");
-        return DeliveryMapper.mapToDeliveryResponse(updatedDelivery);
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                eventPublisher.sendDeliveryAssigned(delivery);
+            }
+        });
+        return DeliveryMapper.mapToDeliveryResponse(delivery);
     }
 
 
