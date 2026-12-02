@@ -75,7 +75,7 @@ class PaymentCreationTest {
             service.createPayment(42L, 7L, BigDecimal.TEN);
 
             var calls = inOrder(payments, provider);
-            calls.verify(payments).lockPaymentCreation(42L);
+            calls.verify(payments).lockByDeliveryId(42L);
             calls.verify(payments).findByDeliveryId(42L);
             calls.verify(provider).createPayment("payment:create:42", BigDecimal.TEN, confirmation.description(), metadata);
             calls.verify(payments).save(any(Payment.class));

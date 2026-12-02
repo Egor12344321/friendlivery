@@ -44,8 +44,8 @@ public class YokassaClient implements PaymentProvider {
     }
 
     @Override
-    public void capturePayment(String paymentId, BigDecimal price) {
-        log.info("CAPTURING payment: id={}, amount={}", paymentId, price);
+    public void capturePayment(String operationKey, String paymentId, BigDecimal price) {
+        log.info("CAPTURING payment: key={}, id={}, amount={}", operationKey, paymentId, price);
     }
 
     @Override
@@ -59,8 +59,8 @@ public class YokassaClient implements PaymentProvider {
     }
 
     @Override
-    public void payoutToCourier(Long courierId, BigDecimal amount) {
-        log.info("PAYOUT to courier: id={}, amount={}", courierId, amount);
+    public void payoutToCourier(String operationKey, Long courierId, BigDecimal amount) {
+        log.info("PAYOUT to courier: key={}, id={}, amount={}", operationKey, courierId, amount);
     }
 
 }

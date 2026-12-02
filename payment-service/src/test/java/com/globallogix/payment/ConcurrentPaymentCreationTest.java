@@ -1,5 +1,7 @@
 package com.globallogix.payment;
 
+import com.globallogix.entity.Payment;
+import com.globallogix.entity.PaymentStatus;
 import com.globallogix.repository.PaymentRepository;
 import com.globallogix.service.PaymentNotificationPublisher;
 import com.globallogix.service.PaymentOperations;
@@ -24,7 +26,13 @@ import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @EnabledIfSystemProperty(named = "payment.test.jdbc-url", matches = "jdbc:postgresql:.*")
@@ -75,6 +83,48 @@ class ConcurrentPaymentCreationTest {
             verify(notifications).publishPaymentLink(7L, link, deliveryId);
         } finally {
             payments.findByDeliveryId(deliveryId).ifPresent(payments::delete);
+        }
+    }
+
+    @Test
+    void failedPayoutCanBeRetriedWithoutCapturingAgain() {
+        long deliveryId = ThreadLocalRandom.current().nextLong(1, Long.MAX_VALUE);
+        var amount = new BigDecimal("350.00");
+        var payoutAmount = amount.multiply(new BigDecimal("0.8"));
+        var payment = payments.save(Payment.builder().deliveryId(deliveryId).senderId(7L)
+                .amount(amount).status(PaymentStatus.PENDING).externalId("external-42").build());
+        doThrow(new IllegalStateException("Temporary payout error")).doNothing()
+                .when(provider).payoutToCourier("payment:payout:" + deliveryId, 15L, payoutAmount);
+
+        try {
+            assertThrows(IllegalStateException.class, () -> service.captureFunds(deliveryId, 15L, amount));
+            Payment captured = payments.findById(payment.getId()).orElseThrow();
+            assertEquals(PaymentStatus.CAPTURED, captured.getStatus());
+            assertFalse(captured.isPayoutCompleted());
+
+            assertThrows(IllegalArgumentException.class, () -> service.captureFunds(deliveryId, 16L, amount));
+            service.captureFunds(deliveryId, 15L, amount);
+            service.captureFunds(deliveryId, 15L, amount);
+
+            verify(provider).capturePayment("payment:capture:" + deliveryId, "external-42", amount);
+            verify(provider, times(2)).payoutToCourier("payment:payout:" + deliveryId, 15L, payoutAmount);
+            assertTrue(payments.findById(payment.getId()).orElseThrow().isPayoutCompleted());
+        } finally {
+            payments.deleteById(payment.getId());
+        }
+    }
+
+    @Test
+    void replayForLegacyCaptureDoesNotInitiateAnUntrackedPayout() {
+        long deliveryId = ThreadLocalRandom.current().nextLong(1, Long.MAX_VALUE);
+        var amount = new BigDecimal("350.00");
+        var payment = payments.save(Payment.builder().deliveryId(deliveryId).senderId(7L)
+                .amount(amount).status(PaymentStatus.CAPTURED).externalId("legacy").build());
+        try {
+            service.captureFunds(deliveryId, 15L, amount);
+            verifyNoInteractions(provider);
+        } finally {
+            payments.deleteById(payment.getId());
         }
     }
 }

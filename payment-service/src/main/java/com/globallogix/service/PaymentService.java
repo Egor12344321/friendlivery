@@ -9,9 +9,11 @@ import com.globallogix.entity.PaymentStatus;
 import com.globallogix.repository.PaymentRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
 import java.util.Map;
@@ -21,15 +23,18 @@ import java.util.Map;
 @Slf4j
 @RequiredArgsConstructor
 public class PaymentService implements PaymentOperations {
+    private static final BigDecimal COURIER_SHARE = new BigDecimal("0.8");
+
     private final PaymentProvider paymentProvider;
     private final PaymentRepository paymentRepository;
     private final PaymentNotificationPublisher notificationPublisher;
+    private final TransactionTemplate transactions;
 
     @Override
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void createPayment(Long deliveryId, Long senderId, BigDecimal amount) {
         // A row lock cannot protect the first request before a payment exists.
-        paymentRepository.lockPaymentCreation(deliveryId);
+        paymentRepository.lockByDeliveryId(deliveryId);
         Payment existingPayment = paymentRepository.findByDeliveryId(deliveryId).orElse(null);
         if (existingPayment != null) {
             if (!existingPayment.getSenderId().equals(senderId) || existingPayment.getAmount().compareTo(amount) != 0) {
@@ -63,40 +68,64 @@ public class PaymentService implements PaymentOperations {
 
 
     @Override
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public void captureFunds(Long deliveryId, Long courierId, BigDecimal amount) {
-        try {
-            log.info("Capturing funds for delivery: {}, courier: {}, amount: {}",
-                    deliveryId, courierId, amount);
+        if (courierId == null) {
+            throw new IllegalArgumentException("Courier is required for delivery: " + deliveryId);
+        }
+        // Commit the capture before attempting the payout so each phase can be retried independently.
+        transactions.executeWithoutResult(transaction -> capturePayment(deliveryId, courierId, amount));
+        transactions.executeWithoutResult(transaction -> completePayout(deliveryId, courierId, amount));
+    }
 
-            Payment payment = paymentRepository.findByDeliveryId(deliveryId)
-                    .orElseThrow(() -> new RuntimeException("Payment not found for delivery: " + deliveryId));
+    private void capturePayment(Long deliveryId, Long courierId, BigDecimal amount) {
+        Payment payment = lockPayment(deliveryId);
+        if (payment.getStatus() != PaymentStatus.PENDING) {
+            return;
+        }
+        requireMatchingAmount(payment, amount);
+        paymentProvider.capturePayment("payment:capture:" + deliveryId, payment.getExternalId(), payment.getAmount());
+        payment.setStatus(PaymentStatus.CAPTURED);
+        payment.setPayoutCourierId(courierId);
+    }
 
-            if (payment.getStatus() != PaymentStatus.PENDING) {
-                throw new RuntimeException("Payment is not in PENDING status for delivery: " + deliveryId);
-            }
+    private void completePayout(Long deliveryId, Long courierId, BigDecimal amount) {
+        Payment payment = lockPayment(deliveryId);
+        // Legacy captured payments have no recorded payout intent.
+        if (payment.getStatus() != PaymentStatus.CAPTURED || payment.getPayoutCourierId() == null) {
+            return;
+        }
+        requireMatchingAmount(payment, amount);
+        if (!payment.getPayoutCourierId().equals(courierId)) {
+            throw new IllegalArgumentException("Payout courier differs for delivery: " + deliveryId);
+        }
+        if (payment.isPayoutCompleted()) {
+            return;
+        }
+        paymentProvider.payoutToCourier("payment:payout:" + deliveryId, courierId,
+                payment.getAmount().multiply(COURIER_SHARE));
+        payment.setPayoutCompleted(true);
+    }
 
-            paymentProvider.capturePayment(payment.getExternalId(), amount);
-
-            payment.setStatus(PaymentStatus.CAPTURED);
-            paymentRepository.save(payment);
-
-            payoutToCourier(courierId, amount);
-
-            log.info("Funds captured successfully for delivery: {}", deliveryId);
-
-        } catch (Exception e) {
-            log.error("Failed to capture funds for delivery: {}", deliveryId, e);
+    private void requireMatchingAmount(Payment payment, BigDecimal amount) {
+        if (payment.getAmount().compareTo(amount) != 0) {
+            throw new IllegalArgumentException("Payment amount differs for delivery: " + payment.getDeliveryId());
         }
     }
 
+    private Payment lockPayment(Long deliveryId) {
+        paymentRepository.lockByDeliveryId(deliveryId);
+        return paymentRepository.findByDeliveryId(deliveryId)
+                .orElseThrow(() -> new IllegalStateException("Payment not found for delivery: " + deliveryId));
+    }
 
     @Override
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void refundFunds(Long deliveryId, BigDecimal amount) {
         try {
             log.info("Refunding funds for delivery: {}", deliveryId);
 
-            Payment payment = paymentRepository.findByDeliveryId(deliveryId)
-                    .orElseThrow(() -> new RuntimeException("Payment not found for delivery: " + deliveryId));
+            Payment payment = lockPayment(deliveryId);
 
             if (payment.getStatus() == PaymentStatus.PENDING) {
                 paymentProvider.cancelPayment(payment.getExternalId());
@@ -113,20 +142,6 @@ public class PaymentService implements PaymentOperations {
 
         } catch (Exception e) {
             log.error("Failed to refund funds for delivery: {}", deliveryId, e);
-        }
-    }
-
-
-    private void payoutToCourier(Long courierId, BigDecimal amount) {
-        try {
-            BigDecimal courierAmount = amount.multiply(BigDecimal.valueOf(0.8));
-
-            paymentProvider.payoutToCourier(courierId, courierAmount);
-
-            log.info("Paid out to courier: {}, amount: {}", courierId, courierAmount);
-
-        } catch (Exception e) {
-            log.error("Failed to payout to courier: {}", courierId, e);
         }
     }
 }

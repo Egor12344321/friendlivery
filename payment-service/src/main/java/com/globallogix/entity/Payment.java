@@ -36,6 +36,11 @@ public class Payment {
     @Column(nullable = false, precision = 10, scale = 2)
     private BigDecimal amount;
 
+    private Long payoutCourierId;
+
+    @Column(nullable = false)
+    private boolean payoutCompleted;
+
     private String externalId;        // ID в ЮKassa
     private String confirmationUrl;   // Ссылка для оплаты
     private String description;       // Описание платежа
