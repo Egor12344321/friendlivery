@@ -2,7 +2,7 @@ package com.globallogix.delivery.grpc;
 
 import com.globallogix.delivery.entity.Delivery;
 import com.globallogix.delivery.entity.DeliveryStatus;
-import com.globallogix.delivery.repository.DeliveryRepository;
+import com.globallogix.delivery.service.DeliveryQueries;
 import com.google.protobuf.Empty;
 import io.grpc.Status;
 import io.grpc.stub.StreamObserver;
@@ -19,13 +19,13 @@ import java.util.List;
 @RequiredArgsConstructor
 public class DeliveryGrpcService extends DeliveryServiceGrpc.DeliveryServiceImplBase{
 
-    private final DeliveryRepository deliveryRepository;
+    private final DeliveryQueries deliveryQueries;
 
     @Override
     public void findAvailableDeliveries(Empty request, StreamObserver<DeliveryListResponse> responseObserver) {
         log.info("gRPC findAvailableDeliveries started");
         try {
-            List<Delivery> deliveries = deliveryRepository.findByStatusAndCourierIdIsNull(DeliveryStatus.IN_PROGRESS);
+            List<Delivery> deliveries = deliveryQueries.findUnassignedDeliveries(DeliveryStatus.IN_PROGRESS);
             log.info("gRPC findAvailableDeliveries find {} available deliveries", deliveries.size());
             if (deliveries.isEmpty()) {
                 log.info("gRPC: Нет доступных доставок");

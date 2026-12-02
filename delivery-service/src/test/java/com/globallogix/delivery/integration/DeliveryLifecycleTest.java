@@ -1,7 +1,7 @@
 package com.globallogix.delivery.integration;
 
 import com.globallogix.delivery.aop.GeoAspect;
-import com.globallogix.delivery.client.IpApiClient;
+import com.globallogix.delivery.client.IpLocationLookup;
 import com.globallogix.delivery.config.GeoAuditConfig;
 import com.globallogix.delivery.dto.response.DeliveryResponse;
 import com.globallogix.delivery.entity.Delivery;
@@ -9,6 +9,7 @@ import com.globallogix.delivery.entity.DeliveryStatus;
 import com.globallogix.delivery.exceptions.custom_exceptions.DeliveryNotAvailableException;
 import com.globallogix.delivery.repository.DeliveryRepository;
 import com.globallogix.delivery.service.DeliveryAssignmentService;
+import com.globallogix.delivery.service.DeliveryLifecycle;
 import com.globallogix.delivery.service.EventPublisher;
 import org.hibernate.resource.jdbc.spi.StatementInspector;
 import org.junit.jupiter.api.AfterEach;
@@ -68,14 +69,14 @@ class DeliveryLifecycleTest {
     private static final long SENDER_ID = 101L;
     private static final long COURIER_ID = 201L;
 
-    @Autowired private DeliveryAssignmentService service;
+    @Autowired private DeliveryLifecycle service;
     @Autowired private DeliveryRepository repository;
     @Autowired private JdbcTemplate jdbc;
     @Autowired private PlatformTransactionManager transactionManager;
     @Autowired private DeliveryUpdates deliveryUpdates;
 
     @MockitoBean private EventPublisher eventPublisher;
-    @MockitoBean private IpApiClient ipApiClient;
+    @MockitoBean private IpLocationLookup ipApiClient;
 
     @DynamicPropertySource
     static void configureDialect(DynamicPropertyRegistry properties) {

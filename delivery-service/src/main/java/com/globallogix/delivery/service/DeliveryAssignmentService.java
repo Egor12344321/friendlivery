@@ -21,12 +21,13 @@ import java.time.LocalDateTime;
 @Service
 @RequiredArgsConstructor
 @Slf4j
-public class DeliveryAssignmentService {
+public class DeliveryAssignmentService implements DeliveryLifecycle {
     private final DeliveryRepository deliveryRepository;
     private final EventPublisher eventPublisher;
 
 
     @Transactional
+    @Override
     public DeliveryResponse assignToDelivery(Long courierId, Long deliveryId) {
         Assert.notNull(courierId, "Courier ID is required");
         int updated = deliveryRepository.assignIfSearching(deliveryId, courierId, DeliveryStatus.SEARCHING,
@@ -46,6 +47,7 @@ public class DeliveryAssignmentService {
 
 
     @Transactional
+    @Override
     public void deleteDelivery(Long deliveryId, Long userId) {
         log.debug("SERVICE: Starting removal delivery: {}", deliveryId);
         Delivery delivery = findForUpdate(deliveryId);
@@ -64,6 +66,7 @@ public class DeliveryAssignmentService {
 
     @Transactional
     @GeoAudit
+    @Override
     public DeliveryResponse confirmDeliveryBySender(Long deliveryId, Long senderId) {
         log.debug("SERVICE: confirmDeliveryBySender started");
         Delivery delivery = findForUpdate(deliveryId);
@@ -81,6 +84,7 @@ public class DeliveryAssignmentService {
 
     @Transactional
     @GeoAudit
+    @Override
     public DeliveryResponse confirmDeliveryByCourier(Long deliveryId, Long courierId) {
         log.debug("SERVICE: confirmDeliveryByCourier started");
         Delivery delivery = findForUpdate(deliveryId);
@@ -96,6 +100,7 @@ public class DeliveryAssignmentService {
 
     @Transactional
     @GeoAudit
+    @Override
     public DeliveryResponse confirmDelivery(Long deliveryId, Long courierId) {
         log.debug("SERVICE: confirmDeliveryArrive by courier started");
 
@@ -110,6 +115,7 @@ public class DeliveryAssignmentService {
 
     @Transactional
     @GeoAudit
+    @Override
     public DeliveryResponse confirmArriveDelivery(Long deliveryId, Long senderId) {
         log.debug("SERVICE: confirmDeliveryArrive by sender started");
 

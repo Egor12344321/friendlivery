@@ -16,10 +16,11 @@ import java.util.Optional;
 @Component
 @Slf4j
 @RequiredArgsConstructor
-public class IpApiClient {
+public class IpApiClient implements IpLocationLookup {
     private final RestTemplate restTemplate;
 
 
+    @Override
     public Optional<IpApiResponse> getUserLocationByIp(String ip, String userId){
         String url = "http://ip-api.com/json/" + ip + "?fields=17035263";
         log.info("Trying to get location by ip with url: {}", url);

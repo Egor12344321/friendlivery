@@ -18,13 +18,14 @@ import java.math.RoundingMode;
 @Service
 @RequiredArgsConstructor
 @Slf4j
-public class DeliveryCreationService {
+public class DeliveryCreationService implements DeliveryCreator {
 
     private final DeliveryRepository deliveryRepository;
     private final  EventPublisher eventPublisher;
 
 
     @Transactional
+    @Override
     public DeliveryResponse createDelivery(DeliveryRequest request, Long senderId){
         Delivery delivery = Delivery.builder()
                 .fromAirport(request.fromAirport())

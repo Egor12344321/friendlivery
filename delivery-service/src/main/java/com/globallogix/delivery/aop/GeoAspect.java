@@ -1,7 +1,7 @@
 package com.globallogix.delivery.aop;
 
 
-import com.globallogix.delivery.client.IpApiClient;
+import com.globallogix.delivery.client.IpLocationLookup;
 import com.globallogix.delivery.client.IpApiResponse;
 import com.globallogix.delivery.dto.response.DeliveryResponse;
 import com.globallogix.delivery.repository.UserLocationsRepository;
@@ -27,11 +27,11 @@ import java.util.concurrent.RejectedExecutionException;
 @Slf4j
 public class GeoAspect {
 
-    private final IpApiClient client;
+    private final IpLocationLookup client;
     private final UserLocationsRepository userLocationsRepository;
     private final Executor geoAuditExecutor;
 
-    public GeoAspect(IpApiClient client, UserLocationsRepository userLocationsRepository,
+    public GeoAspect(IpLocationLookup client, UserLocationsRepository userLocationsRepository,
                      @Qualifier("geoAuditExecutor") Executor geoAuditExecutor) {
         this.client = client;
         this.userLocationsRepository = userLocationsRepository;

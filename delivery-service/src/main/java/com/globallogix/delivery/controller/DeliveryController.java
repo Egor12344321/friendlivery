@@ -2,9 +2,9 @@ package com.globallogix.delivery.controller;
 
 import com.globallogix.delivery.dto.request.DeliveryRequest;
 import com.globallogix.delivery.dto.response.DeliveryResponse;
-import com.globallogix.delivery.service.DeliveryAssignmentService;
-import com.globallogix.delivery.service.DeliveryCreationService;
-import com.globallogix.delivery.service.DeliveryQueryService;
+import com.globallogix.delivery.service.DeliveryLifecycle;
+import com.globallogix.delivery.service.DeliveryCreator;
+import com.globallogix.delivery.service.DeliveryQueries;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -23,9 +23,9 @@ import java.util.List;
 @RequiredArgsConstructor
 @Tag(name = "Delivery Management", description = "APIs for managing deliveries")
 public class DeliveryController {
-    private final DeliveryCreationService deliveryCreationService;
-    private final DeliveryQueryService deliveryQueryService;
-    private final DeliveryAssignmentService deliveryAssignmentService;
+    private final DeliveryCreator deliveryCreationService;
+    private final DeliveryQueries deliveryQueryService;
+    private final DeliveryLifecycle deliveryAssignmentService;
 
 
 

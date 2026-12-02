@@ -17,11 +17,12 @@ import java.util.List;
 @Service
 @RequiredArgsConstructor
 @Slf4j
-public class DeliveryQueryService {
+public class DeliveryQueryService implements DeliveryQueries {
     private final DeliveryRepository deliveryRepository;
 
 
     @Transactional(readOnly = true)
+    @Override
     public DeliveryResponse getDelivery(Long deliveryId){
         log.info("Getting delivery with id: {}", deliveryId);
         Delivery delivery = deliveryRepository.findById(deliveryId)
@@ -31,6 +32,7 @@ public class DeliveryQueryService {
 
 
     @Transactional(readOnly = true)
+    @Override
     public List<DeliveryResponse> getUserDeliveries(Long userId){
         log.debug("Getting user's: {} deliveries started", userId);
         try {
@@ -42,6 +44,7 @@ public class DeliveryQueryService {
     }
 
     @Transactional(readOnly = true)
+    @Override
     public List<DeliveryResponse> getAllDeliveries(){
         log.debug("Getting all deliveries");
         try {
@@ -54,13 +57,20 @@ public class DeliveryQueryService {
 
 
     @Transactional(readOnly = true)
+    @Override
     public List<DeliveryResponse> findAvailableDeliveries(){
         log.debug("Getting all available deliveries");
         try {
-            List<Delivery> deliveries = deliveryRepository.findByStatusAndCourierIdIsNull(DeliveryStatus.SEARCHING);
+            List<Delivery> deliveries = findUnassignedDeliveries(DeliveryStatus.SEARCHING);
             return deliveries.stream().map(DeliveryMapper::mapToDeliveryResponse).toList();
         } catch (Exception e){
             throw new DeliveryNotAvailableException("No available deliveries");
         }
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<Delivery> findUnassignedDeliveries(DeliveryStatus status) {
+        return deliveryRepository.findByStatusAndCourierIdIsNull(status);
     }
 }
