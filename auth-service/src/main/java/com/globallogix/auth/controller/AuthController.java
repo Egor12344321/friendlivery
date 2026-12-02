@@ -6,9 +6,8 @@ import com.globallogix.auth.dto.request.RegisterRequest;
 import com.globallogix.auth.dto.response.authorization.AuthResponse;
 import com.globallogix.auth.dto.response.authorization.UpdateTokens;
 import com.globallogix.auth.exception.InvalidTokenRefreshException;
-import com.globallogix.auth.security.JwtUtil;
-import com.globallogix.auth.service.authorization.AuthService;
-import com.globallogix.auth.service.refresh.RefreshTokenService;
+import com.globallogix.auth.service.authorization.AuthOperations;
+import com.globallogix.auth.service.refresh.RefreshTokenOperations;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
@@ -32,16 +31,15 @@ import java.util.Map;
 @Slf4j
 @Tag(name = "Authorization and authentication")
 public class AuthController {
-    private final AuthService authService;
-    private final JwtUtil jwtUtil;
-    private final RefreshTokenService refreshTokenService;
+    private final AuthOperations authService;
+    private final RefreshTokenOperations refreshTokenService;
 
 
     @Operation(description = "Регистрация пользователя")
     @PostMapping("/register")
     public ResponseEntity<AuthResponse> register(@Valid @RequestBody RegisterRequest request){
         AuthResponse response = authService.register(request);
-        ResponseCookie refreshCookie = refreshTokenService.setRefreshTokenToCookie(response);
+        ResponseCookie refreshCookie = moveRefreshTokenToCookie(response);
         return ResponseEntity.ok()
                 .header(HttpHeaders.SET_COOKIE, refreshCookie.toString())
                 .body(response);
@@ -54,10 +52,19 @@ public class AuthController {
     public ResponseEntity<AuthResponse> login(@Valid @RequestBody AuthRequest request){
         log.debug("CONTROLLER: Login started");
         AuthResponse response = authService.authenticate(request);
-        ResponseCookie refreshCookie = refreshTokenService.setRefreshTokenToCookie(response);
+        ResponseCookie refreshCookie = moveRefreshTokenToCookie(response);
         return ResponseEntity.ok()
                 .header(HttpHeaders.SET_COOKIE, refreshCookie.toString())
                 .body(response);
+    }
+
+    private ResponseCookie moveRefreshTokenToCookie(AuthResponse response) {
+        ResponseCookie cookie = ResponseCookie.from("refresh", response.getRefreshToken())
+                .httpOnly(true)
+                .maxAge(7 * 24 * 60 * 60)
+                .build();
+        response.setRefreshToken(null);
+        return cookie;
     }
 
     @PostMapping("/refresh")

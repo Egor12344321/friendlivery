@@ -13,10 +13,11 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @RequiredArgsConstructor
 @Slf4j
-public class AdminVerificationService {
+public class AdminVerificationService implements VerificationCommands {
     private final UserRepository userRepository;
 
     @Transactional
+    @Override
     public void approveVerification(Long userId){
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new UserNotFoundException("Пользователь с таким id: " + userId + " - не найден"));
@@ -25,6 +26,7 @@ public class AdminVerificationService {
     }
 
     @Transactional
+    @Override
     public void cancelVerification(Long userId){
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new UserNotFoundException("Пользователь с таким id: " + userId + " - не найден"));

@@ -1,7 +1,7 @@
 package com.globallogix.auth.controller;
 
 
-import com.globallogix.auth.service.admin_abilities.AdminVerificationService;
+import com.globallogix.auth.service.admin_abilities.VerificationCommands;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
@@ -18,7 +18,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 @RequestMapping("/api/admin/verification")
 @Tag(name = "Admin Verification management")
 public class AdminVerificationController {
-    private final AdminVerificationService adminVerificationService;
+    private final VerificationCommands adminVerificationService;
 
     @PreAuthorize("hasRole('ADMIN')")
     @PostMapping("/kyc/approve/{userId}")

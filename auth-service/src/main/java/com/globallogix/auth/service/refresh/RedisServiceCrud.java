@@ -12,17 +12,19 @@ import java.util.Optional;
 @Service
 @RequiredArgsConstructor
 @Slf4j
-public class RedisServiceCrud {
+public class RedisServiceCrud implements RefreshTokenStore {
     private final RedisTemplate<String, String> redisTemplate;
     private static final String CACHE_KEY_PREFIX = "refresh:";
 
 
+    @Override
     public void saveRefreshToCache(String token, String username){
         redisTemplate.opsForValue().set(CACHE_KEY_PREFIX + username, token, Duration.ofDays(7));
         log.info("Refresh token saved to cache successfully");
     }
 
 
+    @Override
     public void deleteTokenFromCache(String username){
         Boolean deleted = redisTemplate.delete(CACHE_KEY_PREFIX + username);
         if (deleted) {
@@ -32,6 +34,7 @@ public class RedisServiceCrud {
         }
     }
 
+    @Override
     public Optional<String> getRefreshTokenFromCache(String username){
         return Optional.ofNullable(
                 redisTemplate.opsForValue().get(CACHE_KEY_PREFIX+username)

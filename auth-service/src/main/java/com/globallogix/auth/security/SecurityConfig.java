@@ -1,7 +1,7 @@
 package com.globallogix.auth.security;
 
 
-import com.globallogix.auth.service.security.UserDetailsServiceImpl;
+import org.springframework.security.core.userdetails.UserDetailsService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -20,8 +20,8 @@ import org.springframework.security.web.authentication.UsernamePasswordAuthentic
 @EnableWebSecurity
 @RequiredArgsConstructor
 public class SecurityConfig {
-    private final UserDetailsServiceImpl userDetailsServiceImpl;
-    private final JwtUtil jwtUtil;
+    private final UserDetailsService userDetailsServiceImpl;
+    private final TokenService jwtUtil;
 
     @Bean
     public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {

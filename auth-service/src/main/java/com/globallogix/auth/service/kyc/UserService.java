@@ -8,14 +8,15 @@ import com.globallogix.auth.exception.UserNotFoundException;
 import com.globallogix.auth.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
+
+import java.util.Optional;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
 @RequiredArgsConstructor
 @Slf4j
-public class UserService {
+public class UserService implements UserOperations {
     private final UserRepository userRepository;
 
     public void updateVerificationStatus(VerificationDocumentsStatus status, String username){
@@ -27,6 +28,7 @@ public class UserService {
         log.info("Verification status was updated to {}", status);
     }
 
+    @Override
     public void becomeSender(String username){
         User user = userRepository.findByUsername(username)
                 .orElseThrow(() -> new UserNotFoundException("User with this username not found"));
@@ -36,9 +38,8 @@ public class UserService {
     }
 
 
-    public ResponseEntity<String> getUserEmail(Long userId) {
-        return userRepository.findById(userId)
-                .map(user -> ResponseEntity.ok(user.getEmail()))
-                .orElse(ResponseEntity.notFound().build());
+    @Override
+    public Optional<String> findUserEmail(Long userId) {
+        return userRepository.findById(userId).map(User::getEmail);
     }
 }

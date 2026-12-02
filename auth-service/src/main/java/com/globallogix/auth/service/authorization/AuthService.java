@@ -8,8 +8,8 @@ import com.globallogix.auth.entity.enums.UserRoles;
 import com.globallogix.auth.exception.EmailNotUniqueException;
 import com.globallogix.auth.exception.InvalidCredentialsException;
 import com.globallogix.auth.repository.UserRepository;
-import com.globallogix.auth.security.JwtUtil;
-import com.globallogix.auth.service.refresh.RedisServiceCrud;
+import com.globallogix.auth.security.TokenService;
+import com.globallogix.auth.service.refresh.RefreshTokenStore;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.authentication.AuthenticationManager;
@@ -25,14 +25,15 @@ import java.util.Set;
 @Slf4j
 @Service
 @RequiredArgsConstructor
-public class AuthService {
+public class AuthService implements AuthOperations {
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
-    private final JwtUtil jwtUtil;
+    private final TokenService jwtUtil;
     private final AuthenticationManager authenticationManager;
-    private final RedisServiceCrud redisServiceCrud;
+    private final RefreshTokenStore redisServiceCrud;
 
     @Transactional
+    @Override
     public AuthResponse register(RegisterRequest request){
 
         if (userRepository.findByEmail(request.getEmail()).isPresent()){
@@ -82,6 +83,7 @@ public class AuthService {
                 .build();
     }
 
+    @Override
     public AuthResponse authenticate(AuthRequest request){
         try {
             log.info("Authentication started");
@@ -114,6 +116,7 @@ public class AuthService {
     }
 
 
+    @Override
     public void logout(String token){
         String username = jwtUtil.extractUsername(token);
         redisServiceCrud.deleteTokenFromCache(username);

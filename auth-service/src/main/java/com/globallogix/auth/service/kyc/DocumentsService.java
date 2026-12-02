@@ -17,12 +17,13 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @RequiredArgsConstructor
 @Slf4j
-public class DocumentsService {
+public class DocumentsService implements DocumentOperations {
     private final UserDocumentRepository userDocumentRepository;
     private final UserRepository userRepository;
 
 
     @Transactional
+    @Override
     public DocumentVerificationResponse uploadDocuments(DocumentVerificationRequest request, String username){
         log.info("KYC-SERVICE: Starting uploading documents");
         User user = userRepository.findByUsername(username)

@@ -14,7 +14,7 @@ import java.util.List;
 @Service
 @RequiredArgsConstructor
 @Slf4j
-public class AdminViewService {
+public class AdminViewService implements VerificationQueries {
     private final UserDocumentRepository userDocumentRepository;
 
     public VerificationViewByAdminResponse viewDocumentsByStatus(VerificationDocumentsStatus status) {
@@ -22,16 +22,19 @@ public class AdminViewService {
         return mapToViewResponse(documents, status);
     }
 
+    @Override
     public VerificationViewByAdminResponse viewDocumentsInProgress(){
         List<DocumentVerificationResponse> documentVerificationResponses = getDocumentsByStatus(VerificationDocumentsStatus.IN_PROCESS);
         return mapToViewResponse(documentVerificationResponses, VerificationDocumentsStatus.IN_PROCESS);
     }
 
+    @Override
     public VerificationViewByAdminResponse viewDocumentsVerified(){
         List<DocumentVerificationResponse> documentVerificationResponses = getDocumentsByStatus(VerificationDocumentsStatus.VERIFIED);
         return mapToViewResponse(documentVerificationResponses, VerificationDocumentsStatus.VERIFIED);
     }
 
+    @Override
     public VerificationViewByAdminResponse viewDocumentsNotVerified(){
         List<DocumentVerificationResponse> documentVerificationResponses = getDocumentsByStatus(VerificationDocumentsStatus.NOT_VERIFIED);
         return mapToViewResponse(documentVerificationResponses, VerificationDocumentsStatus.NOT_VERIFIED);

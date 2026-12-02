@@ -6,8 +6,8 @@ import com.globallogix.auth.dto.request.UploadPassportRequest;
 import com.globallogix.auth.dto.response.PassportVerificationResponse;
 import com.globallogix.auth.dto.response.documents.DocumentVerificationResponse;
 import com.globallogix.auth.service.client.UploadPassportService;
-import com.globallogix.auth.service.kyc.DocumentsService;
-import com.globallogix.auth.service.kyc.UserService;
+import com.globallogix.auth.service.kyc.DocumentOperations;
+import com.globallogix.auth.service.kyc.UserOperations;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -26,8 +26,8 @@ import org.springframework.web.bind.annotation.*;
 @RequestMapping("/api/kyc")
 @Tag(name = "Documents Verification")
 public class KycController {
-    private final UserService userService;
-    private final DocumentsService documentsService;
+    private final UserOperations userService;
+    private final DocumentOperations documentsService;
     private final UploadPassportService uploadPassportService;
 
     @PostMapping("/documents/upload")

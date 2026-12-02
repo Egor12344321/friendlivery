@@ -17,7 +17,7 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 @Component
-public class JwtUtil {
+public class JwtUtil implements TokenService {
     @Value("${jwt.secret}")
     private String secret;
 
@@ -31,6 +31,7 @@ public class JwtUtil {
         return Keys.hmacShaKeyFor(secret.getBytes());
     }
 
+    @Override
     public String extractUsername(String token) {
         return extractClaim(token, Claims::getSubject);
 
@@ -62,6 +63,7 @@ public class JwtUtil {
         return extractAllClaims(token).getExpiration();
     }
 
+    @Override
     public String generateToken(User userDetails){
         Map<String, Object> claims = new HashMap<>();
         List<String> roles = userDetails.getAuthorities().stream()
@@ -80,6 +82,7 @@ public class JwtUtil {
                 .compact();
     }
 
+    @Override
     public String generateRefreshToken(User userDetails) {
         Map<String, Object> claims = new HashMap<>();
         return Jwts.builder()
@@ -91,6 +94,7 @@ public class JwtUtil {
                 .compact();
     }
 
+    @Override
     public Boolean validateToken(String token){
         try{
             extractAllClaims(token);

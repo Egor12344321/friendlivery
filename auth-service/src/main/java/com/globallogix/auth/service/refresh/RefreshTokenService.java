@@ -1,40 +1,27 @@
 package com.globallogix.auth.service.refresh;
 
 
-import com.globallogix.auth.dto.response.authorization.AuthResponse;
 import com.globallogix.auth.dto.response.authorization.UpdateTokens;
 import com.globallogix.auth.entity.User;
 import com.globallogix.auth.exception.TokenNotFoundException;
 import com.globallogix.auth.exception.InvalidTokenRefreshException;
 import com.globallogix.auth.exception.UserNotFoundException;
 import com.globallogix.auth.repository.UserRepository;
-import com.globallogix.auth.security.JwtUtil;
+import com.globallogix.auth.security.TokenService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.http.ResponseCookie;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 @Service
 @Slf4j
 @RequiredArgsConstructor
-public class RefreshTokenService {
-    private final RedisServiceCrud redisServiceCrud;
+public class RefreshTokenService implements RefreshTokenOperations {
+    private final RefreshTokenStore redisServiceCrud;
     private final UserRepository userRepository;
-    private final JwtUtil jwtUtil;
+    private final TokenService jwtUtil;
 
 
-    public ResponseCookie setRefreshTokenToCookie(AuthResponse response){
-        ResponseCookie refreshCookie = ResponseCookie.from("refresh", response.getRefreshToken())
-                .httpOnly(true)
-                .maxAge(7 * 24 * 60 * 60)
-                .build();
-        // удаляем рефреш из респонса, чтобы он не пошел в бади в запросе, помещаем его в хедер куки
-        response.setRefreshToken(null);
-        return  refreshCookie;
-    }
-
-
+    @Override
     public UpdateTokens updateTokens(String refresh) {
             log.info("SERVICE: Updating tokens");
             String username = jwtUtil.extractUsername(refresh);

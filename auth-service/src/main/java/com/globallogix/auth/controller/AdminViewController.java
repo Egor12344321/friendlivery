@@ -2,7 +2,7 @@ package com.globallogix.auth.controller;
 
 
 import com.globallogix.auth.dto.response.admin.VerificationViewByAdminResponse;
-import com.globallogix.auth.service.admin_abilities.AdminViewService;
+import com.globallogix.auth.service.admin_abilities.VerificationQueries;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
@@ -18,7 +18,7 @@ import org.springframework.web.bind.annotation.RestController;
 @Slf4j
 @Tag(name = "Admin View Management")
 public class AdminViewController {
-    private final AdminViewService adminViewService;
+    private final VerificationQueries adminViewService;
 
     @GetMapping("/kyc/pending")
     @Operation(description = "Получить все заявки пользователей на верификацию аккаунта")
