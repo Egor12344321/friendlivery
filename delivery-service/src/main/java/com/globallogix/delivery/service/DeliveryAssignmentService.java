@@ -38,12 +38,7 @@ public class DeliveryAssignmentService {
             throw new DeliveryNotAvailableException("Delivery is not available to assign");
         }
 
-        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-            @Override
-            public void afterCommit() {
-                eventPublisher.sendDeliveryAssigned(delivery);
-            }
-        });
+        publishAfterCommit(() -> eventPublisher.sendDeliveryAssigned(delivery));
         return DeliveryMapper.mapToDeliveryResponse(delivery);
     }
 
@@ -53,9 +48,9 @@ public class DeliveryAssignmentService {
     @Transactional
     public void deleteDelivery(Long deliveryId, Long userId) {
         log.debug("SERVICE: Starting removal delivery: {}", deliveryId);
-        Delivery delivery = deliveryRepository.findById(deliveryId)
-                .orElseThrow(() -> new DeliveryNotFoundException("Delivery not found"));
-        if (delivery.getStatus() != DeliveryStatus.SEARCHING && delivery.getStatus() != DeliveryStatus.CREATED || delivery.getCourierId() != null) {
+        Delivery delivery = findForUpdate(deliveryId);
+        if ((delivery.getStatus() != DeliveryStatus.SEARCHING && delivery.getStatus() != DeliveryStatus.CREATED)
+                || delivery.getCourierId() != null) {
             throw new DeliveryNotAvailableException("Delivery is not available to delete");
         }
         if (!delivery.getSenderId().equals(userId)){
@@ -63,7 +58,7 @@ public class DeliveryAssignmentService {
         }
         deliveryRepository.deleteById(deliveryId);
         log.info("Delivery deleted from db");
-        eventPublisher.sendDeliveryCancelled(delivery);
+        publishAfterCommit(() -> eventPublisher.sendDeliveryCancelled(delivery));
     }
 
 
@@ -71,17 +66,16 @@ public class DeliveryAssignmentService {
     @GeoAudit
     public DeliveryResponse confirmDeliveryBySender(Long deliveryId, Long senderId) {
         log.debug("SERVICE: confirmDeliveryBySender started");
-        Delivery delivery = deliveryRepository.findById(deliveryId)
-                .orElseThrow(() -> new DeliveryNotFoundException("Delivery not found"));
-        if (!delivery.getSenderId().equals(senderId)){
+        Delivery delivery = findForUpdate(deliveryId);
+        if (!delivery.getSenderId().equals(senderId)) {
             throw new RuntimeException("Not authorized");
         }
+        requireStatus(delivery, DeliveryStatus.COURIER_FOUND);
         delivery.setStatus(DeliveryStatus.PICKUP_PENDING);
         delivery.setSenderAcceptedAt(LocalDateTime.now());
 
-        eventPublisher.sendHandoverConfirmed(delivery);
-        Delivery saved_delivery = deliveryRepository.save(delivery);
-        return DeliveryMapper.mapToDeliveryResponse(saved_delivery);
+        publishAfterCommit(() -> eventPublisher.sendHandoverConfirmed(delivery));
+        return DeliveryMapper.mapToDeliveryResponse(deliveryRepository.save(delivery));
     }
 
 
@@ -89,15 +83,14 @@ public class DeliveryAssignmentService {
     @GeoAudit
     public DeliveryResponse confirmDeliveryByCourier(Long deliveryId, Long courierId) {
         log.debug("SERVICE: confirmDeliveryByCourier started");
-        Delivery delivery = deliveryRepository.findById(deliveryId)
-                .orElseThrow(() -> new DeliveryNotFoundException("Delivery not found"));
-        if (!delivery.getCourierId().equals(courierId)){
+        Delivery delivery = findForUpdate(deliveryId);
+        if (courierId == null || !courierId.equals(delivery.getCourierId())) {
             throw new RuntimeException("Not authorized");
         }
+        requireStatus(delivery, DeliveryStatus.PICKUP_PENDING);
         delivery.setCourierAcceptedAt(LocalDateTime.now());
         delivery.setStatus(DeliveryStatus.IN_PROGRESS);
-        Delivery saved_delivery = deliveryRepository.save(delivery);
-        return DeliveryMapper.mapToDeliveryResponse(saved_delivery);
+        return DeliveryMapper.mapToDeliveryResponse(deliveryRepository.save(delivery));
     }
 
 
@@ -106,28 +99,47 @@ public class DeliveryAssignmentService {
     public DeliveryResponse confirmDelivery(Long deliveryId, Long courierId) {
         log.debug("SERVICE: confirmDeliveryArrive by courier started");
 
-        Delivery delivery = deliveryRepository.findById(deliveryId)
-                .orElseThrow(() -> new DeliveryNotFoundException("Delivery not found"));
-        if (!delivery.getCourierId().equals(courierId)){
+        Delivery delivery = findForUpdate(deliveryId);
+        if (courierId == null || !courierId.equals(delivery.getCourierId())) {
             throw new RuntimeException("Not authorized");
         }
+        requireStatus(delivery, DeliveryStatus.IN_PROGRESS);
         delivery.setStatus(DeliveryStatus.ARRIVED);
-        Delivery saved_delivery = deliveryRepository.save(delivery);
-        return DeliveryMapper.mapToDeliveryResponse(delivery);
-    };
+        return DeliveryMapper.mapToDeliveryResponse(deliveryRepository.save(delivery));
+    }
 
     @Transactional
     @GeoAudit
     public DeliveryResponse confirmArriveDelivery(Long deliveryId, Long senderId) {
         log.debug("SERVICE: confirmDeliveryArrive by sender started");
 
-        Delivery delivery = deliveryRepository.findById(deliveryId)
-                .orElseThrow(() -> new DeliveryNotFoundException("Delivery not found"));
-        if (!delivery.getSenderId().equals(senderId)){
+        Delivery delivery = findForUpdate(deliveryId);
+        if (!delivery.getSenderId().equals(senderId)) {
             throw new RuntimeException("Not authorized");
         }
+        requireStatus(delivery, DeliveryStatus.ARRIVED);
         delivery.setStatus(DeliveryStatus.DELIVERED);
-        eventPublisher.sendDeliveryCompleted(delivery);
-        Delivery saved_delivery = deliveryRepository.save(delivery);
-        return DeliveryMapper.mapToDeliveryResponse(delivery);
-    }}
+        publishAfterCommit(() -> eventPublisher.sendDeliveryCompleted(delivery));
+        return DeliveryMapper.mapToDeliveryResponse(deliveryRepository.save(delivery));
+    }
+
+    private Delivery findForUpdate(Long deliveryId) {
+        return deliveryRepository.findByIdForUpdate(deliveryId)
+                .orElseThrow(() -> new DeliveryNotFoundException("Delivery not found"));
+    }
+
+    private void requireStatus(Delivery delivery, DeliveryStatus expected) {
+        if (delivery.getStatus() != expected) {
+            throw new DeliveryNotAvailableException("Delivery must be in " + expected + " to confirm this step");
+        }
+    }
+
+    private void publishAfterCommit(Runnable publishEvent) {
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                publishEvent.run();
+            }
+        });
+    }
+}

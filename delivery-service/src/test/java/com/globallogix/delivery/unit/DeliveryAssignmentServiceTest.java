@@ -8,6 +8,8 @@ import com.globallogix.delivery.exceptions.custom_exceptions.DeliveryNotFoundExc
 import com.globallogix.delivery.repository.DeliveryRepository;
 import com.globallogix.delivery.service.DeliveryAssignmentService;
 import com.globallogix.delivery.service.EventPublisher;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
@@ -35,6 +37,21 @@ class DeliveryAssignmentServiceTest {
     @InjectMocks
     private DeliveryAssignmentService deliveryAssignmentService;
 
+    @BeforeEach
+    void startSynchronization() {
+        TransactionSynchronizationManager.initSynchronization();
+    }
+
+    @AfterEach
+    void stopSynchronization() {
+        TransactionSynchronizationManager.clearSynchronization();
+    }
+
+    private void runAfterCommitCallbacks() {
+        verifyNoInteractions(eventPublisher);
+        TransactionSynchronizationManager.getSynchronizations().forEach(TransactionSynchronization::afterCommit);
+    }
+
     private Delivery createTestDelivery(Long id, DeliveryStatus status, Long senderId, Long courierId) {
         return Delivery.builder()
                 .id(id)
@@ -57,20 +74,14 @@ class DeliveryAssignmentServiceTest {
                 eq(DeliveryStatus.COURIER_FOUND), any(LocalDateTime.class))).thenReturn(1);
         when(deliveryRepository.findById(deliveryId)).thenReturn(Optional.of(updatedDelivery));
 
-        TransactionSynchronizationManager.initSynchronization();
-        try {
-            DeliveryResponse result = deliveryAssignmentService.assignToDelivery(courierId, deliveryId);
+        DeliveryResponse result = deliveryAssignmentService.assignToDelivery(courierId, deliveryId);
 
-            assertNotNull(result);
-            assertEquals(courierId, result.courierId());
-            assertEquals(DeliveryStatus.COURIER_FOUND, result.status());
+        assertNotNull(result);
+        assertEquals(courierId, result.courierId());
+        assertEquals(DeliveryStatus.COURIER_FOUND, result.status());
 
-            verifyNoInteractions(eventPublisher);
-            TransactionSynchronizationManager.getSynchronizations().forEach(TransactionSynchronization::afterCommit);
-            verify(eventPublisher).sendDeliveryAssigned(updatedDelivery);
-        } finally {
-            TransactionSynchronizationManager.clearSynchronization();
-        }
+        runAfterCommitCallbacks();
+        verify(eventPublisher).sendDeliveryAssigned(updatedDelivery);
     }
 
     @Test
@@ -108,13 +119,14 @@ class DeliveryAssignmentServiceTest {
 
         Delivery delivery = createTestDelivery(deliveryId, DeliveryStatus.SEARCHING, userId, null);
 
-        when(deliveryRepository.findById(deliveryId)).thenReturn(Optional.of(delivery));
+        when(deliveryRepository.findByIdForUpdate(deliveryId)).thenReturn(Optional.of(delivery));
         doNothing().when(deliveryRepository).deleteById(deliveryId);
 
         deliveryAssignmentService.deleteDelivery(deliveryId, userId);
 
-        verify(deliveryRepository).findById(deliveryId);
+        verify(deliveryRepository).findByIdForUpdate(deliveryId);
         verify(deliveryRepository).deleteById(deliveryId);
+        runAfterCommitCallbacks();
         verify(eventPublisher).sendDeliveryCancelled(delivery);
     }
 
@@ -126,13 +138,13 @@ class DeliveryAssignmentServiceTest {
 
         Delivery delivery = createTestDelivery(deliveryId, DeliveryStatus.SEARCHING, differentUserId, null);
 
-        when(deliveryRepository.findById(deliveryId)).thenReturn(Optional.of(delivery));
+        when(deliveryRepository.findByIdForUpdate(deliveryId)).thenReturn(Optional.of(delivery));
 
         RuntimeException exception = assertThrows(RuntimeException.class,
                 () -> deliveryAssignmentService.deleteDelivery(deliveryId, userId));
 
         assertEquals("Not authorized", exception.getMessage());
-        verify(deliveryRepository).findById(deliveryId);
+        verify(deliveryRepository).findByIdForUpdate(deliveryId);
         verify(deliveryRepository, never()).deleteById(any());
     }
 
@@ -143,12 +155,12 @@ class DeliveryAssignmentServiceTest {
 
         Delivery delivery = createTestDelivery(deliveryId, DeliveryStatus.IN_PROGRESS, userId, 555L);
 
-        when(deliveryRepository.findById(deliveryId)).thenReturn(Optional.of(delivery));
+        when(deliveryRepository.findByIdForUpdate(deliveryId)).thenReturn(Optional.of(delivery));
 
         assertThrows(DeliveryNotAvailableException.class,
                 () -> deliveryAssignmentService.deleteDelivery(deliveryId, userId));
 
-        verify(deliveryRepository).findById(deliveryId);
+        verify(deliveryRepository).findByIdForUpdate(deliveryId);
         verify(deliveryRepository, never()).deleteById(any());
     }
 
@@ -160,15 +172,16 @@ class DeliveryAssignmentServiceTest {
         Delivery delivery = createTestDelivery(deliveryId, DeliveryStatus.COURIER_FOUND, senderId, 555L);
         Delivery updatedDelivery = createTestDelivery(deliveryId, DeliveryStatus.PICKUP_PENDING, senderId, 555L);
 
-        when(deliveryRepository.findById(deliveryId)).thenReturn(Optional.of(delivery));
+        when(deliveryRepository.findByIdForUpdate(deliveryId)).thenReturn(Optional.of(delivery));
         when(deliveryRepository.save(any(Delivery.class))).thenReturn(updatedDelivery);
 
         DeliveryResponse result = deliveryAssignmentService.confirmDeliveryBySender(deliveryId, senderId);
 
         assertNotNull(result);
         assertEquals(DeliveryStatus.PICKUP_PENDING, result.status());
-        verify(deliveryRepository).findById(deliveryId);
+        verify(deliveryRepository).findByIdForUpdate(deliveryId);
         verify(deliveryRepository).save(any(Delivery.class));
+        runAfterCommitCallbacks();
         verify(eventPublisher).sendHandoverConfirmed(delivery);
     }
 
@@ -180,13 +193,13 @@ class DeliveryAssignmentServiceTest {
 
         Delivery delivery = createTestDelivery(deliveryId, DeliveryStatus.COURIER_FOUND, differentSenderId, 555L);
 
-        when(deliveryRepository.findById(deliveryId)).thenReturn(Optional.of(delivery));
+        when(deliveryRepository.findByIdForUpdate(deliveryId)).thenReturn(Optional.of(delivery));
 
         RuntimeException exception = assertThrows(RuntimeException.class,
                 () -> deliveryAssignmentService.confirmDeliveryBySender(deliveryId, senderId));
 
         assertEquals("Not authorized", exception.getMessage());
-        verify(deliveryRepository).findById(deliveryId);
+        verify(deliveryRepository).findByIdForUpdate(deliveryId);
         verify(deliveryRepository, never()).save(any());
     }
 
@@ -198,14 +211,14 @@ class DeliveryAssignmentServiceTest {
         Delivery delivery = createTestDelivery(deliveryId, DeliveryStatus.PICKUP_PENDING, 123L, courierId);
         Delivery updatedDelivery = createTestDelivery(deliveryId, DeliveryStatus.IN_PROGRESS, 123L, courierId);
 
-        when(deliveryRepository.findById(deliveryId)).thenReturn(Optional.of(delivery));
+        when(deliveryRepository.findByIdForUpdate(deliveryId)).thenReturn(Optional.of(delivery));
         when(deliveryRepository.save(any(Delivery.class))).thenReturn(updatedDelivery);
 
         DeliveryResponse result = deliveryAssignmentService.confirmDeliveryByCourier(deliveryId, courierId);
 
         assertNotNull(result);
         assertEquals(DeliveryStatus.IN_PROGRESS, result.status());
-        verify(deliveryRepository).findById(deliveryId);
+        verify(deliveryRepository).findByIdForUpdate(deliveryId);
         verify(deliveryRepository).save(any(Delivery.class));
     }
 
@@ -217,13 +230,13 @@ class DeliveryAssignmentServiceTest {
 
         Delivery delivery = createTestDelivery(deliveryId, DeliveryStatus.PICKUP_PENDING, 123L, differentCourierId);
 
-        when(deliveryRepository.findById(deliveryId)).thenReturn(Optional.of(delivery));
+        when(deliveryRepository.findByIdForUpdate(deliveryId)).thenReturn(Optional.of(delivery));
 
         RuntimeException exception = assertThrows(RuntimeException.class,
                 () -> deliveryAssignmentService.confirmDeliveryByCourier(deliveryId, courierId));
 
         assertEquals("Not authorized", exception.getMessage());
-        verify(deliveryRepository).findById(deliveryId);
+        verify(deliveryRepository).findByIdForUpdate(deliveryId);
         verify(deliveryRepository, never()).save(any());
     }
 
@@ -235,14 +248,14 @@ class DeliveryAssignmentServiceTest {
         Delivery delivery = createTestDelivery(deliveryId, DeliveryStatus.IN_PROGRESS, 123L, courierId);
         Delivery updatedDelivery = createTestDelivery(deliveryId, DeliveryStatus.ARRIVED, 123L, courierId);
 
-        when(deliveryRepository.findById(deliveryId)).thenReturn(Optional.of(delivery));
+        when(deliveryRepository.findByIdForUpdate(deliveryId)).thenReturn(Optional.of(delivery));
         when(deliveryRepository.save(any(Delivery.class))).thenReturn(updatedDelivery);
 
         DeliveryResponse result = deliveryAssignmentService.confirmDelivery(deliveryId, courierId);
 
         assertNotNull(result);
         assertEquals(DeliveryStatus.ARRIVED, result.status());
-        verify(deliveryRepository).findById(deliveryId);
+        verify(deliveryRepository).findByIdForUpdate(deliveryId);
         verify(deliveryRepository).save(any(Delivery.class));
     }
 
@@ -254,13 +267,13 @@ class DeliveryAssignmentServiceTest {
 
         Delivery delivery = createTestDelivery(deliveryId, DeliveryStatus.IN_PROGRESS, 123L, differentCourierId);
 
-        when(deliveryRepository.findById(deliveryId)).thenReturn(Optional.of(delivery));
+        when(deliveryRepository.findByIdForUpdate(deliveryId)).thenReturn(Optional.of(delivery));
 
         RuntimeException exception = assertThrows(RuntimeException.class,
                 () -> deliveryAssignmentService.confirmDelivery(deliveryId, courierId));
 
         assertEquals("Not authorized", exception.getMessage());
-        verify(deliveryRepository).findById(deliveryId);
+        verify(deliveryRepository).findByIdForUpdate(deliveryId);
         verify(deliveryRepository, never()).save(any());
     }
 
@@ -272,15 +285,16 @@ class DeliveryAssignmentServiceTest {
         Delivery delivery = createTestDelivery(deliveryId, DeliveryStatus.ARRIVED, senderId, 555L);
         Delivery updatedDelivery = createTestDelivery(deliveryId, DeliveryStatus.DELIVERED, senderId, 555L);
 
-        when(deliveryRepository.findById(deliveryId)).thenReturn(Optional.of(delivery));
+        when(deliveryRepository.findByIdForUpdate(deliveryId)).thenReturn(Optional.of(delivery));
         when(deliveryRepository.save(any(Delivery.class))).thenReturn(updatedDelivery);
 
         DeliveryResponse result = deliveryAssignmentService.confirmArriveDelivery(deliveryId, senderId);
 
         assertNotNull(result);
         assertEquals(DeliveryStatus.DELIVERED, result.status());
-        verify(deliveryRepository).findById(deliveryId);
+        verify(deliveryRepository).findByIdForUpdate(deliveryId);
         verify(deliveryRepository).save(any(Delivery.class));
+        runAfterCommitCallbacks();
         verify(eventPublisher).sendDeliveryCompleted(delivery);
     }
 
@@ -292,13 +306,13 @@ class DeliveryAssignmentServiceTest {
 
         Delivery delivery = createTestDelivery(deliveryId, DeliveryStatus.ARRIVED, differentSenderId, 555L);
 
-        when(deliveryRepository.findById(deliveryId)).thenReturn(Optional.of(delivery));
+        when(deliveryRepository.findByIdForUpdate(deliveryId)).thenReturn(Optional.of(delivery));
 
         RuntimeException exception = assertThrows(RuntimeException.class,
                 () -> deliveryAssignmentService.confirmArriveDelivery(deliveryId, senderId));
 
         assertEquals("Not authorized", exception.getMessage());
-        verify(deliveryRepository).findById(deliveryId);
+        verify(deliveryRepository).findByIdForUpdate(deliveryId);
         verify(deliveryRepository, never()).save(any());
     }
 }
