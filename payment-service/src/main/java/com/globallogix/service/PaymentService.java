@@ -3,14 +3,10 @@ package com.globallogix.service;
 import com.globallogix.entity.Payment;
 import com.globallogix.entity.PaymentStatus;
 import com.globallogix.repository.PaymentRepository;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Isolation;
-import org.springframework.transaction.annotation.Propagation;
-import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
@@ -18,7 +14,6 @@ import java.util.Map;
 
 @Service
 @Slf4j
-@RequiredArgsConstructor
 public class PaymentService implements PaymentOperations {
     private static final BigDecimal COURIER_SHARE = new BigDecimal("0.8");
 
@@ -27,18 +22,67 @@ public class PaymentService implements PaymentOperations {
     private final PaymentNotificationPublisher notificationPublisher;
     private final TransactionTemplate transactionTemplate;
 
+    public PaymentService(PaymentProvider paymentProvider, PaymentRepository paymentRepository,
+                          PaymentNotificationPublisher notificationPublisher, PlatformTransactionManager transactionManager) {
+        this.paymentProvider = paymentProvider;
+        this.paymentRepository = paymentRepository;
+        this.notificationPublisher = notificationPublisher;
+        this.transactionTemplate = new TransactionTemplate(transactionManager);
+        // Each payment step commits before the next one starts.
+        this.transactionTemplate.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        this.transactionTemplate.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
+    }
+
     @Override
-    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void createPayment(Long deliveryId, Long senderId, BigDecimal amount) {
+        Payment createdPayment = transactionTemplate.execute(
+                ignored -> createPaymentIfMissing(deliveryId, senderId, amount));
+        if (createdPayment == null) {
+            return;
+        }
+
+        log.info("Payment created: deliveryId={}", deliveryId);
+        notificationPublisher.publishPaymentLink(senderId, createdPayment.getConfirmationUrl(), deliveryId);
+    }
+
+    @Override
+    public void captureFunds(Long deliveryId, Long courierId, BigDecimal amount) {
+        if (courierId == null) {
+            throw new IllegalArgumentException("Courier is required for delivery: " + deliveryId);
+        }
+
+        boolean paymentCaptured = transactionTemplate.execute(
+                ignored -> capturePendingPayment(deliveryId, courierId, amount));
+        if (paymentCaptured) {
+            log.info("Payment captured: deliveryId={}", deliveryId);
+        }
+
+        boolean payoutCompleted = transactionTemplate.execute(
+                ignored -> payCourierIfNeeded(deliveryId, courierId, amount));
+        if (payoutCompleted) {
+            log.info("Courier payout completed: deliveryId={}, courierId={}", deliveryId, courierId);
+        }
+    }
+
+    @Override
+    public void refundFunds(Long deliveryId, BigDecimal amount) {
+        PaymentStatus newStatus = transactionTemplate.execute(ignored -> cancelOrRefundPayment(deliveryId, amount));
+        if (newStatus != null) {
+            log.info("Payment status updated: deliveryId={}, status={}", deliveryId, newStatus);
+        }
+    }
+
+    private Payment createPaymentIfMissing(Long deliveryId, Long senderId, BigDecimal amount) {
         // A row lock cannot protect the first request before a payment exists.
         paymentRepository.lockByDeliveryId(deliveryId);
         Payment existingPayment = paymentRepository.findByDeliveryId(deliveryId).orElse(null);
         if (existingPayment != null) {
-            if (!existingPayment.getSenderId().equals(senderId) || existingPayment.getAmount().compareTo(amount) != 0) {
+            if (!existingPayment.getSenderId().equals(senderId)
+                    || existingPayment.getAmount().compareTo(amount) != 0) {
                 throw new IllegalArgumentException("Payment details differ for delivery: " + deliveryId);
             }
             log.debug("Payment already exists: deliveryId={}", deliveryId);
-            return;
+            return null;
         }
 
         String operationKey = "payment:create:" + deliveryId;
@@ -54,47 +98,30 @@ public class PaymentService implements PaymentOperations {
                 .confirmationUrl(response.confirmationUrl())
                 .description(response.description())
                 .build();
-        paymentRepository.save(payment);
-
-        afterCommit(() -> {
-            log.info("Payment created: deliveryId={}", deliveryId);
-            notificationPublisher.publishPaymentLink(senderId, response.confirmationUrl(), deliveryId);
-        });
+        return paymentRepository.save(payment);
     }
 
-
-    @Override
-    @Transactional(propagation = Propagation.NOT_SUPPORTED)
-    public void captureFunds(Long deliveryId, Long courierId, BigDecimal amount) {
-        if (courierId == null) {
-            throw new IllegalArgumentException("Courier is required for delivery: " + deliveryId);
-        }
-        // Commit the capture before attempting the payout so each phase can be retried independently.
-        transactionTemplate.executeWithoutResult(ignored -> capturePendingPayment(deliveryId, courierId, amount));
-        transactionTemplate.executeWithoutResult(ignored -> payCourierIfNeeded(deliveryId, courierId, amount));
-    }
-
-    private void capturePendingPayment(Long deliveryId, Long courierId, BigDecimal amount) {
+    private boolean capturePendingPayment(Long deliveryId, Long courierId, BigDecimal amount) {
         Payment payment = findPaymentWithLock(deliveryId);
         if (payment.getStatus() != PaymentStatus.PENDING) {
             log.debug("Skipping capture for non-pending payment: deliveryId={}, status={}",
                     deliveryId, payment.getStatus());
-            return;
+            return false;
         }
         requireMatchingAmount(payment, amount);
         String operationKey = "payment:capture:" + deliveryId;
         paymentProvider.capturePayment(operationKey, payment.getExternalId(), payment.getAmount());
         payment.setStatus(PaymentStatus.CAPTURED);
         payment.setPayoutCourierId(courierId);
-        afterCommit(() -> log.info("Payment captured: deliveryId={}", deliveryId));
+        return true;
     }
 
-    private void payCourierIfNeeded(Long deliveryId, Long courierId, BigDecimal amount) {
+    private boolean payCourierIfNeeded(Long deliveryId, Long courierId, BigDecimal amount) {
         Payment payment = findPaymentWithLock(deliveryId);
         // Legacy captured payments have no recorded payout intent.
         if (payment.getStatus() != PaymentStatus.CAPTURED || payment.getPayoutCourierId() == null) {
             log.debug("No courier payout scheduled: deliveryId={}, status={}", deliveryId, payment.getStatus());
-            return;
+            return false;
         }
         requireMatchingAmount(payment, amount);
         if (!payment.getPayoutCourierId().equals(courierId)) {
@@ -102,13 +129,13 @@ public class PaymentService implements PaymentOperations {
         }
         if (payment.isPayoutCompleted()) {
             log.debug("Courier payout already completed: deliveryId={}", deliveryId);
-            return;
+            return false;
         }
         String operationKey = "payment:payout:" + deliveryId;
         BigDecimal payoutAmount = payment.getAmount().multiply(COURIER_SHARE);
         paymentProvider.payoutToCourier(operationKey, courierId, payoutAmount);
         payment.setPayoutCompleted(true);
-        afterCommit(() -> log.info("Courier payout completed: deliveryId={}, courierId={}", deliveryId, courierId));
+        return true;
     }
 
     private void requireMatchingAmount(Payment payment, BigDecimal amount) {
@@ -123,27 +150,18 @@ public class PaymentService implements PaymentOperations {
                 .orElseThrow(() -> new IllegalStateException("Payment not found for delivery: " + deliveryId));
     }
 
-    @Override
-    @Transactional(isolation = Isolation.READ_COMMITTED)
-    public void refundFunds(Long deliveryId, BigDecimal amount) {
+    private PaymentStatus cancelOrRefundPayment(Long deliveryId, BigDecimal amount) {
         Payment payment = findPaymentWithLock(deliveryId);
         if (payment.getStatus() == PaymentStatus.PENDING) {
             paymentProvider.cancelPayment("payment:cancel:" + deliveryId, payment.getExternalId());
             payment.setStatus(PaymentStatus.CANCELLED);
-            afterCommit(() -> log.info("Payment cancelled: deliveryId={}", deliveryId));
-        } else if (payment.getStatus() == PaymentStatus.CAPTURED) {
+            return PaymentStatus.CANCELLED;
+        }
+        if (payment.getStatus() == PaymentStatus.CAPTURED) {
             paymentProvider.refundPayment("payment:refund:" + deliveryId, payment.getExternalId(), amount);
             payment.setStatus(PaymentStatus.REFUNDED);
-            afterCommit(() -> log.info("Payment refunded: deliveryId={}", deliveryId));
+            return PaymentStatus.REFUNDED;
         }
-    }
-
-    private void afterCommit(Runnable action) {
-        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-            @Override
-            public void afterCommit() {
-                action.run();
-            }
-        });
+        return null;
     }
 }
