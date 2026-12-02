@@ -73,17 +73,24 @@ class PaymentKafkaAdaptersTest {
         var publisher = new KafkaPaymentNotificationPublisher(kafkaTemplate);
         String confirmationUrl = "https://example.test/confirm";
         var event = new PaymentEventDto(7L, confirmationUrl, 42L);
-        var confirmation = new CompletableFuture<SendResult<String, Object>>();
+        var confirmation = CompletableFuture.<SendResult<String, Object>>completedFuture(null);
         when(kafkaTemplate.send("payment-notification", event)).thenReturn(confirmation);
 
         publisher.publishPaymentLink(7L, confirmationUrl, 42L);
 
         verify(kafkaTemplate).send("payment-notification", event);
-        assertThat(output.getAll()).doesNotContain("Payment notification published");
-
-        confirmation.complete(null);
-
         assertThat(output.getAll()).contains("Payment notification published: deliveryId=42")
                 .doesNotContain(confirmationUrl);
+    }
+
+    @Test
+    void reportsRejectedKafkaSendToOutboxWorker() {
+        var publisher = new KafkaPaymentNotificationPublisher(kafkaTemplate);
+        var event = new PaymentEventDto(7L, "https://example.test/confirm", 42L);
+        var failure = new IllegalStateException("Kafka unavailable");
+        when(kafkaTemplate.send("payment-notification", event)).thenReturn(CompletableFuture.failedFuture(failure));
+
+        assertThatThrownBy(() -> publisher.publishPaymentLink(7L, "https://example.test/confirm", 42L))
+                .hasCause(failure);
     }
 }

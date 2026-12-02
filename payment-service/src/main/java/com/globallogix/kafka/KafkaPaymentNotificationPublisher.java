@@ -18,12 +18,7 @@ public class KafkaPaymentNotificationPublisher implements PaymentNotificationPub
     @Override
     public void publishPaymentLink(Long senderId, String confirmationUrl, Long deliveryId) {
         PaymentEventDto event = new PaymentEventDto(senderId, confirmationUrl, deliveryId);
-        kafkaTemplate.send(TOPIC, event).whenComplete((result, failure) -> {
-            if (failure != null) {
-                log.error("Failed to publish payment notification: deliveryId={}", deliveryId, failure);
-                return;
-            }
-            log.info("Payment notification published: deliveryId={}", deliveryId);
-        });
+        kafkaTemplate.send(TOPIC, event).join();
+        log.info("Payment notification published: deliveryId={}", deliveryId);
     }
 }

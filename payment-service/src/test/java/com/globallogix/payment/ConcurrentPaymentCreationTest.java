@@ -1,9 +1,12 @@
 package com.globallogix.payment;
 
 import com.globallogix.entity.Payment;
+import com.globallogix.entity.PaymentNotificationOutbox;
 import com.globallogix.entity.PaymentStatus;
+import com.globallogix.repository.PaymentNotificationOutboxRepository;
 import com.globallogix.repository.PaymentRepository;
 import com.globallogix.service.PaymentNotificationPublisher;
+import com.globallogix.service.PaymentNotificationOutboxWorker;
 import com.globallogix.service.PaymentOperations;
 import com.globallogix.service.PaymentProvider;
 import com.globallogix.service.PaymentService;
@@ -13,11 +16,13 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase;
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CyclicBarrier;
@@ -27,6 +32,8 @@ import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.doThrow;
@@ -36,9 +43,12 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @EnabledIfSystemProperty(named = "payment.test.jdbc-url", matches = "jdbc:postgresql:.*")
-@DataJpaTest(properties = "spring.datasource.url=${payment.test.jdbc-url}")
+@DataJpaTest(properties = {
+        "spring.datasource.url=${payment.test.jdbc-url}",
+        "payment.outbox.poll-interval-ms=3600000"
+})
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
-@Import(PaymentService.class)
+@Import({PaymentService.class, PaymentNotificationOutboxWorker.class})
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 class ConcurrentPaymentCreationTest {
 
@@ -47,6 +57,12 @@ class ConcurrentPaymentCreationTest {
 
     @Autowired
     private PaymentRepository payments;
+
+    @Autowired
+    private PaymentNotificationOutboxRepository outbox;
+
+    @Autowired
+    private PaymentNotificationOutboxWorker outboxWorker;
 
     @MockitoBean
     private PaymentProvider provider;
@@ -80,8 +96,12 @@ class ConcurrentPaymentCreationTest {
 
             assertEquals("external-42", payments.findByDeliveryId(deliveryId).orElseThrow().getExternalId());
             verify(provider).createPayment(operationKey, amount, description, metadata);
-            verify(notifications).publishPaymentLink(7L, link, deliveryId);
+            PaymentNotificationOutbox notification = outbox.findByDeliveryId(deliveryId).orElseThrow();
+            assertEquals(link, notification.getConfirmationUrl());
+            assertNull(notification.getPublishedAt());
+            verifyNoInteractions(notifications);
         } finally {
+            outbox.findByDeliveryId(deliveryId).ifPresent(outbox::delete);
             payments.findByDeliveryId(deliveryId).ifPresent(payments::delete);
         }
     }
@@ -149,6 +169,57 @@ class ConcurrentPaymentCreationTest {
             verify(provider, times(2)).refundPayment(operationKey, "external-42", amount);
         } finally {
             payments.deleteById(payment.getId());
+        }
+    }
+
+    @Test
+    void rollsBackPaymentIfPostgresRejectsTheOutboxEntry() {
+        long deliveryId = ThreadLocalRandom.current().nextLong(1, Long.MAX_VALUE);
+        var amount = new BigDecimal("350.00");
+        String link = "https://example.test/confirm";
+        String description = "Оплата доставки #" + deliveryId;
+        var metadata = Map.of("delivery_id", Long.toString(deliveryId), "sender_id", "7");
+        var existingEntry = outbox.save(new PaymentNotificationOutbox(deliveryId, 7L, link, Instant.now()));
+        when(provider.createPayment("payment:create:" + deliveryId, amount, description, metadata))
+                .thenReturn(new PaymentProvider.Confirmation("external-42", link, description));
+
+        try {
+            assertThrows(DataIntegrityViolationException.class,
+                    () -> service.createPayment(deliveryId, 7L, amount));
+
+            assertTrue(payments.findByDeliveryId(deliveryId).isEmpty());
+        } finally {
+            outbox.deleteById(existingEntry.getId());
+            payments.findByDeliveryId(deliveryId).ifPresent(payments::delete);
+        }
+    }
+
+    @Test
+    void retriesPendingNotificationAndMarksItPublishedAfterSuccess() {
+        long deliveryId = ThreadLocalRandom.current().nextLong(1, Long.MAX_VALUE);
+        String link = "https://example.test/confirm";
+        var entry = outbox.save(new PaymentNotificationOutbox(deliveryId, 7L, link, Instant.now()));
+        doThrow(new IllegalStateException("Kafka unavailable")).doNothing()
+                .when(notifications).publishPaymentLink(7L, link, deliveryId);
+
+        try {
+            Instant attemptStartedAt = Instant.now();
+            outboxWorker.publishNext();
+
+            var pending = outbox.findById(entry.getId()).orElseThrow();
+            assertNull(pending.getPublishedAt());
+            assertTrue(pending.getNextAttemptAt().isAfter(attemptStartedAt.plusSeconds(9)));
+            verify(notifications).publishPaymentLink(7L, link, deliveryId);
+
+            pending.setNextAttemptAt(Instant.now().minusSeconds(1));
+            outbox.save(pending);
+            outboxWorker.publishNext();
+            outboxWorker.publishNext();
+
+            assertNotNull(outbox.findById(entry.getId()).orElseThrow().getPublishedAt());
+            verify(notifications, times(2)).publishPaymentLink(7L, link, deliveryId);
+        } finally {
+            outbox.deleteById(entry.getId());
         }
     }
 }

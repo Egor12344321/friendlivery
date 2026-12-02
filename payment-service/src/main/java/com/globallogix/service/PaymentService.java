@@ -1,7 +1,9 @@
 package com.globallogix.service;
 
 import com.globallogix.entity.Payment;
+import com.globallogix.entity.PaymentNotificationOutbox;
 import com.globallogix.entity.PaymentStatus;
+import com.globallogix.repository.PaymentNotificationOutboxRepository;
 import com.globallogix.repository.PaymentRepository;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -10,6 +12,7 @@ import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.util.Map;
 
 @Service
@@ -19,14 +22,15 @@ public class PaymentService implements PaymentOperations {
 
     private final PaymentProvider paymentProvider;
     private final PaymentRepository paymentRepository;
-    private final PaymentNotificationPublisher notificationPublisher;
+    private final PaymentNotificationOutboxRepository notificationOutbox;
     private final TransactionTemplate transactionTemplate;
 
     public PaymentService(PaymentProvider paymentProvider, PaymentRepository paymentRepository,
-                          PaymentNotificationPublisher notificationPublisher, PlatformTransactionManager transactionManager) {
+                          PaymentNotificationOutboxRepository notificationOutbox,
+                          PlatformTransactionManager transactionManager) {
         this.paymentProvider = paymentProvider;
         this.paymentRepository = paymentRepository;
-        this.notificationPublisher = notificationPublisher;
+        this.notificationOutbox = notificationOutbox;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
         // Each payment step commits before the next one starts.
         this.transactionTemplate.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
@@ -35,14 +39,11 @@ public class PaymentService implements PaymentOperations {
 
     @Override
     public void createPayment(Long deliveryId, Long senderId, BigDecimal amount) {
-        Payment createdPayment = transactionTemplate.execute(
+        boolean paymentCreated = transactionTemplate.execute(
                 ignored -> createPaymentIfMissing(deliveryId, senderId, amount));
-        if (createdPayment == null) {
-            return;
+        if (paymentCreated) {
+            log.info("Payment created and notification queued: deliveryId={}", deliveryId);
         }
-
-        log.info("Payment created: deliveryId={}", deliveryId);
-        notificationPublisher.publishPaymentLink(senderId, createdPayment.getConfirmationUrl(), deliveryId);
     }
 
     @Override
@@ -72,7 +73,7 @@ public class PaymentService implements PaymentOperations {
         }
     }
 
-    private Payment createPaymentIfMissing(Long deliveryId, Long senderId, BigDecimal amount) {
+    private boolean createPaymentIfMissing(Long deliveryId, Long senderId, BigDecimal amount) {
         // A row lock cannot protect the first request before a payment exists.
         paymentRepository.lockByDeliveryId(deliveryId);
         Payment existingPayment = paymentRepository.findByDeliveryId(deliveryId).orElse(null);
@@ -82,7 +83,7 @@ public class PaymentService implements PaymentOperations {
                 throw new IllegalArgumentException("Payment details differ for delivery: " + deliveryId);
             }
             log.debug("Payment already exists: deliveryId={}", deliveryId);
-            return null;
+            return false;
         }
 
         String operationKey = "payment:create:" + deliveryId;
@@ -98,7 +99,10 @@ public class PaymentService implements PaymentOperations {
                 .confirmationUrl(response.confirmationUrl())
                 .description(response.description())
                 .build();
-        return paymentRepository.save(payment);
+        paymentRepository.save(payment);
+        notificationOutbox.save(new PaymentNotificationOutbox(deliveryId, senderId, response.confirmationUrl(),
+                Instant.now()));
+        return true;
     }
 
     private boolean capturePendingPayment(Long deliveryId, Long courierId, BigDecimal amount) {
