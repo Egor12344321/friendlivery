@@ -4,8 +4,8 @@ package com.globallogix.kafka;
 import com.globallogix.client.UserClient;
 import com.globallogix.kafka.events.DeliveryEventDto;
 import com.globallogix.kafka.events.PaymentEventDto;
-import com.globallogix.service.EmailCacheService;
-import com.globallogix.service.EmailService;
+import com.globallogix.service.EmailLookup;
+import com.globallogix.service.DeliveryEmailNotifications;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
@@ -19,8 +19,8 @@ import org.springframework.stereotype.Service;
 @RequiredArgsConstructor
 @Service
 public class NotificationKafkaListener {
-    private final EmailService emailService;
-    private final EmailCacheService emailCacheService;
+    private final DeliveryEmailNotifications emailService;
+    private final EmailLookup emailCacheService;
 
     @KafkaListener(topics = "delivery.created")
     public void handleDeliveryCreated(ConsumerRecord<String, DeliveryEventDto> record) {
@@ -32,7 +32,7 @@ public class NotificationKafkaListener {
             String senderEmail = emailCacheService.getEmail(record.value().getSenderId());
 
 
-            emailService.sendDeliveryCreated(event, senderEmail);
+            emailService.sendDeliveryCreated(event.getDeliveryId(), senderEmail);
 
         } catch (Exception e) {
             log.error("Error processing delivery created: {}", event, e);
@@ -47,7 +47,7 @@ public class NotificationKafkaListener {
 
             String senderEmail = emailCacheService.getEmail(record.value().getSenderId());
 
-            emailService.sendDeliveryAssigned(event, senderEmail);
+            emailService.sendDeliveryAssigned(event.getDeliveryId(), senderEmail);
 
         } catch (Exception e) {
             log.error("Error processing delivery assigned: {}", event, e);
@@ -63,8 +63,8 @@ public class NotificationKafkaListener {
             String senderEmail = emailCacheService.getEmail(record.value().getSenderId());
             String courierEmail = emailCacheService.getEmail(record.value().getCourierId());
 
-            emailService.sendHandoverConfirmedToSender(event, senderEmail);
-            emailService.sendHandoverConfirmedToCourier(event, courierEmail);
+            emailService.sendHandoverConfirmedToSender(event.getDeliveryId(), senderEmail);
+            emailService.sendHandoverConfirmedToCourier(event.getDeliveryId(), courierEmail);
 
         } catch (Exception e) {
             log.error("Error processing handover confirmed: {}", event, e);
@@ -80,8 +80,8 @@ public class NotificationKafkaListener {
             String senderEmail = emailCacheService.getEmail(record.value().getSenderId());
             String courierEmail = emailCacheService.getEmail(record.value().getCourierId());
 
-            emailService.sendDeliveryCompletedToSender(event, senderEmail);
-            emailService.sendDeliveryCompletedToCourier(event, courierEmail);
+            emailService.sendDeliveryCompletedToSender(event.getDeliveryId(), senderEmail);
+            emailService.sendDeliveryCompletedToCourier(event.getDeliveryId(), courierEmail);
 
         } catch (Exception e) {
             log.error("Error processing delivery completed: {}", event, e);
@@ -95,11 +95,11 @@ public class NotificationKafkaListener {
             log.info("NOTIFICATIONS-KAFKA-LISTENER: Delivery {} cancelled", event.getDeliveryId());
 
             String senderEmail = emailCacheService.getEmail(record.value().getSenderId());
-            emailService.sendDeliveryCancelled(event, senderEmail);
+            emailService.sendDeliveryCancelled(event.getDeliveryId(), senderEmail);
 
             if (event.getCourierId() != null) {
                 String courierEmail = emailCacheService.getEmail(record.value().getCourierId());
-                emailService.sendDeliveryCancelledToCourier(event, courierEmail);
+                emailService.sendDeliveryCancelledToCourier(event.getDeliveryId(), courierEmail);
             }
 
         } catch (Exception e) {
@@ -114,7 +114,7 @@ public class NotificationKafkaListener {
             log.info("NOTIFICATIONS-KAFKA-LISTENER: New delivery for courier: {}", event.getCourierId());
 
             String courierEmail = emailCacheService.getEmail(record.value().getCourierId());
-            emailService.sendMatchedDelivery(event, courierEmail);
+            emailService.sendMatchedDelivery(event.getDeliveryId(), courierEmail);
 
 
         } catch (Exception e) {
@@ -134,7 +134,7 @@ public class NotificationKafkaListener {
             log.info("Sending confirmation url to sender: {}", event.getUserId());
 
             String senderEmail = emailCacheService.getEmail(record.value().getUserId());
-            emailService.sendPaymentUrl(event, senderEmail);
+            emailService.sendPaymentUrl(event.getDeliveryId(), senderEmail);
 
 
         } catch (Exception e) {

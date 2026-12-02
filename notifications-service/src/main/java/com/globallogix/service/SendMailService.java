@@ -12,7 +12,7 @@ import org.springframework.stereotype.Component;
 @Component
 @Slf4j
 @RequiredArgsConstructor
-public class SendMailService {
+public class SendMailService implements MailDelivery {
 
     private final JavaMailSender javaMailSender;
 
@@ -20,6 +20,7 @@ public class SendMailService {
     private String from;
 
 //    @Async("emailTaskExecutor")
+    @Override
     public void sendSimpleMail(String email, String subject, String text) {
         try{
             log.info("Адрес отправителя: {}", from);

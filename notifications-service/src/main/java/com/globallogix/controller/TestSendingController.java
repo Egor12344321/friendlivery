@@ -2,7 +2,7 @@ package com.globallogix.controller;
 
 
 import com.globallogix.service.EmailService;
-import com.globallogix.service.SendMailService;
+import com.globallogix.service.MailDelivery;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.*;
@@ -13,7 +13,7 @@ import org.springframework.web.bind.annotation.*;
 @Slf4j
 public class TestSendingController {
 
-    private final SendMailService sendMailService;
+    private final MailDelivery sendMailService;
 
     @PostMapping
     public void sendMail(@RequestParam("email") String email){

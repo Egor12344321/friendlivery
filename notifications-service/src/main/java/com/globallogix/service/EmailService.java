@@ -1,8 +1,6 @@
 package com.globallogix.service;
 
 
-import com.globallogix.kafka.events.DeliveryEventDto;
-import com.globallogix.kafka.events.PaymentEventDto;
 import lombok.RequiredArgsConstructor;
 
 import lombok.extern.slf4j.Slf4j;
@@ -17,9 +15,9 @@ import java.math.BigDecimal;
 @Service
 @Slf4j
 @RequiredArgsConstructor
-public class EmailService {
+public class EmailService implements DeliveryEmailNotifications {
 
-    private final SendMailService sendMailService;
+    private final MailDelivery sendMailService;
 
 
     public void sendDeliveryOfferEmail(String email, String route, BigDecimal price){
@@ -34,57 +32,67 @@ public class EmailService {
         log.info("EMAIL-SERVICE: Sending delivery offer to {}", email);
         sendMailService.sendSimpleMail(email, subject, text);
     }
-    public void sendDeliveryCreated(DeliveryEventDto event, String email){
+    @Override
+    public void sendDeliveryCreated(Long deliveryId, String email){
         String subject = "New delivery created successfully";
         String text = """
                 Congratulations! Your delivery: %s created successfully
-                """.formatted(event.getDeliveryId());
+                """.formatted(deliveryId);
         log.info("EMAIL-SERVICE: Sending delivery creation to: {}", email);
         sendMailService.sendSimpleMail(email, subject, text);
     }
 
-    public void sendMatchedDelivery(DeliveryEventDto event, String courierEmail) {
-        String subject = "New matched delivery " + event.getDeliveryId();
+    @Override
+    public void sendMatchedDelivery(Long deliveryId, String courierEmail) {
+        String subject = "New matched delivery " + deliveryId;
         log.info("NOTIFICATION_matched: To: {}, Subject: {}", courierEmail, subject);
     }
 
-    public void sendDeliveryAssigned(DeliveryEventDto event, String courierEmail) {
-        String subject = "Delivery Assigned " + event.getDeliveryId();
+    @Override
+    public void sendDeliveryAssigned(Long deliveryId, String courierEmail) {
+        String subject = "Delivery Assigned " + deliveryId;
         log.info("NOTIFICATION1: To: {}, Subject: {}", courierEmail, subject);
     }
 
-    public void sendHandoverConfirmedToSender(DeliveryEventDto event, String email) {
-        String subject = "Handover Confirmed " + event.getDeliveryId();
+    @Override
+    public void sendHandoverConfirmedToSender(Long deliveryId, String email) {
+        String subject = "Handover Confirmed " + deliveryId;
         log.info("NOTIFICATION2: To: {}, Subject: {}", email, subject);
     }
 
-    public void sendHandoverConfirmedToCourier(DeliveryEventDto event, String email) {
-        String subject = "Delivery Details " + event.getDeliveryId();
+    @Override
+    public void sendHandoverConfirmedToCourier(Long deliveryId, String email) {
+        String subject = "Delivery Details " + deliveryId;
         log.info("NOTIFICATION3: To: {}, Subject: {}", email, subject);
     }
 
-    public void sendDeliveryCompletedToSender(DeliveryEventDto event, String email) {
-        String subject = "Delivery Completed " + event.getDeliveryId();
+    @Override
+    public void sendDeliveryCompletedToSender(Long deliveryId, String email) {
+        String subject = "Delivery Completed " + deliveryId;
         log.info("NOTIFICATION4: To: {}, Subject: {}", email, subject);
     }
 
-    public void sendDeliveryCompletedToCourier(DeliveryEventDto event, String email) {
-        String subject = "Payment Processed " + event.getDeliveryId();
+    @Override
+    public void sendDeliveryCompletedToCourier(Long deliveryId, String email) {
+        String subject = "Payment Processed " + deliveryId;
         log.info("NOTIFICATION5: To: {}, Subject: {}", email, subject);
     }
 
-    public void sendDeliveryCancelled(DeliveryEventDto event, String email) {
-        String subject = "Delivery Cancelled " + event.getDeliveryId();
+    @Override
+    public void sendDeliveryCancelled(Long deliveryId, String email) {
+        String subject = "Delivery Cancelled " + deliveryId;
         log.info("NOTIFICATION6: To: {}, Subject: {}", email, subject);
     }
 
-    public void sendDeliveryCancelledToCourier(DeliveryEventDto event, String email) {
-        String subject = "Delivery Cancelled " + event.getDeliveryId();
+    @Override
+    public void sendDeliveryCancelledToCourier(Long deliveryId, String email) {
+        String subject = "Delivery Cancelled " + deliveryId;
         log.info("NOTIFICATION7: To: {}, Subject: {}", email, subject);
     }
 
-    public void sendPaymentUrl(PaymentEventDto event, String senderEmail) {
-        String subject = "Payment for delivery: " + event.getDeliveryId();
+    @Override
+    public void sendPaymentUrl(Long deliveryId, String senderEmail) {
+        String subject = "Payment for delivery: " + deliveryId;
         log.info("NOTIFICATION8: To: {}, Subject: {}", senderEmail, subject);
     }
 }
