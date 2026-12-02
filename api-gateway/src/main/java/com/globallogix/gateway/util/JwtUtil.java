@@ -16,7 +16,7 @@ import java.util.List;
 
 @Component
 @Slf4j
-public class JwtUtil {
+public class JwtUtil implements AccessTokenVerifier {
     @Value("${jwt.secret}")
     private String secret;
 
@@ -43,6 +43,7 @@ public class JwtUtil {
         return extractAllClaims(token).getSubject();
     }
 
+    @Override
     public Object extractUserId(String token) {
 
         Claims claims = extractAllClaims(token);
@@ -54,6 +55,7 @@ public class JwtUtil {
         return userIdObj;
     }
 
+    @Override
     public String extractUserVerificationStatus(String token) {
 
         Claims claims = extractAllClaims(token);
@@ -66,6 +68,7 @@ public class JwtUtil {
     }
 
     @SuppressWarnings("unchecked")
+    @Override
     public List<String> extractUserRoles(String token) {
 
         Claims claims = extractAllClaims(token);
@@ -77,6 +80,7 @@ public class JwtUtil {
         return roles;
     }
 
+    @Override
     public Boolean validateToken(String token){
         try{
             extractAllClaims(token);

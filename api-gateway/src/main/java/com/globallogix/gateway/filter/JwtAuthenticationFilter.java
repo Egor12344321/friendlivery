@@ -1,6 +1,6 @@
 package com.globallogix.gateway.filter;
 
-import com.globallogix.gateway.util.JwtUtil;
+import com.globallogix.gateway.util.AccessTokenVerifier;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
@@ -24,7 +24,7 @@ import java.util.Set;
 @RequiredArgsConstructor
 public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
 
-    private final JwtUtil jwtUtil;
+    private final AccessTokenVerifier jwtUtil;
     private final Set<String> publicPaths = Set.of(
             "/api/auth/login", "/api/auth/register",
             "/api/auth/refresh", "/auth/refresh",
