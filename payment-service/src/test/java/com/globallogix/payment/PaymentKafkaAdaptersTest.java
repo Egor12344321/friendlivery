@@ -10,13 +10,19 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.kafka.support.SendResult;
 
 import java.math.BigDecimal;
+import java.util.concurrent.CompletableFuture;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
-@ExtendWith(MockitoExtension.class)
+@ExtendWith({MockitoExtension.class, OutputCaptureExtension.class})
 class PaymentKafkaAdaptersTest {
 
     @Mock
@@ -45,12 +51,21 @@ class PaymentKafkaAdaptersTest {
     }
 
     @Test
-    void keepsThePaymentNotificationTopicAndPayload() {
+    void publishesPaymentLinkAndLogsSuccessAfterKafkaConfirmation(CapturedOutput output) {
         var publisher = new KafkaPaymentNotificationPublisher(kafkaTemplate);
         String confirmationUrl = "https://example.test/confirm";
+        var event = new PaymentEventDto(7L, confirmationUrl, 42L);
+        var confirmation = new CompletableFuture<SendResult<String, PaymentEventDto>>();
+        when(kafkaTemplate.send("payment-notification", event)).thenReturn(confirmation);
 
         publisher.publishPaymentLink(7L, confirmationUrl, 42L);
 
-        verify(kafkaTemplate).send("payment-notification", new PaymentEventDto(7L, confirmationUrl, 42L));
+        verify(kafkaTemplate).send("payment-notification", event);
+        assertThat(output.getAll()).doesNotContain("Payment notification published");
+
+        confirmation.complete(null);
+
+        assertThat(output.getAll()).contains("Payment notification published: deliveryId=42")
+                .doesNotContain(confirmationUrl);
     }
 }

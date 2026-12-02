@@ -11,14 +11,19 @@ import org.springframework.stereotype.Component;
 @RequiredArgsConstructor
 @Slf4j
 public class KafkaPaymentNotificationPublisher implements PaymentNotificationPublisher {
+    private static final String TOPIC = "payment-notification";
 
     private final KafkaTemplate<String, PaymentEventDto> kafkaTemplate;
 
     @Override
     public void publishPaymentLink(Long senderId, String confirmationUrl, Long deliveryId) {
         PaymentEventDto event = new PaymentEventDto(senderId, confirmationUrl, deliveryId);
-        log.info("SENDING PaymentEventDto: userId={}, url={}, deliveryId={}", senderId, confirmationUrl, deliveryId);
-        kafkaTemplate.send("payment-notification", event);
-        log.info("PAYMENT-SERVICE: Payment confirmation url sent to kafka, {}", event.getClass());
+        kafkaTemplate.send(TOPIC, event).whenComplete((result, failure) -> {
+            if (failure != null) {
+                log.error("Failed to publish payment notification: deliveryId={}", deliveryId, failure);
+                return;
+            }
+            log.info("Payment notification published: deliveryId={}", deliveryId);
+        });
     }
 }
