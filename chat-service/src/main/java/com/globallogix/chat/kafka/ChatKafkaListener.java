@@ -1,7 +1,7 @@
 package com.globallogix.chat.kafka;
 
 import com.globallogix.chat.kafka.events.DeliveryEventDto;
-import com.globallogix.chat.service.ChatService;
+import com.globallogix.chat.service.ChatOperations;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.kafka.annotation.KafkaListener;
@@ -12,7 +12,7 @@ import org.springframework.stereotype.Service;
 @RequiredArgsConstructor
 @Service
 public class ChatKafkaListener {
-    private final ChatService chatService;
+    private final ChatOperations chatService;
 
     @KafkaListener(topics = "delivery.assigned")
     public void handleDeliveryAssigned(DeliveryEventDto event) {

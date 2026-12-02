@@ -8,7 +8,6 @@ import com.globallogix.chat.repository.ChatRepository;
 import jakarta.transaction.Transactional;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
@@ -16,8 +15,8 @@ import java.util.List;
 @Service
 @Slf4j
 @RequiredArgsConstructor
-public class ChatService {
-    private final SimpMessagingTemplate simpMessagingTemplate;
+public class ChatService implements ChatOperations {
+    private final ChatMessagePublisher messagePublisher;
     private final ChatRepository chatRepository;
     private final ChatMessageRepository chatMessageRepository;
 
@@ -38,12 +37,13 @@ public class ChatService {
 
         chatMessageRepository.save(chatMessage);
 
-        simpMessagingTemplate.convertAndSend("/topic/chat/" + deliveryId, chatMessage);
+        messagePublisher.publish(deliveryId, chatMessage);
 
     }
 
 
     @Transactional
+    @Override
     public void sendSystemMessage(Long deliveryId, String messageText) {
 
         try {
@@ -55,7 +55,7 @@ public class ChatService {
             systemMessage.setMessageText(messageText);
             systemMessage.setMessageType(ChatMessage.MessageType.SYSTEM);
 
-            simpMessagingTemplate.convertAndSend("/topic/chat/" + deliveryId, systemMessage);
+            messagePublisher.publish(deliveryId, systemMessage);
             log.info("System message sent to delivery {}: {}", deliveryId, messageText);
 
         } catch (Exception e) {
@@ -71,6 +71,7 @@ public class ChatService {
 
 
     @Transactional
+    @Override
     public void createChat(Long deliveryId, Long senderId, Long courierId){
         log.info("CHAT-SERVICE: Started creation chat for delivery: {}", deliveryId);
         try{
