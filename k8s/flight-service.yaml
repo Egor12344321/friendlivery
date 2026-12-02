@@ -1,0 +1,47 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: flight-service
+  namespace: friendlivery
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: flight-service
+  template:
+    metadata:
+      labels:
+        app: flight-service
+    spec:
+      containers:
+        - name: flight-service
+          image: epapakin/friendlivery-flight:latest
+          envFrom:
+            - configMapRef:
+                name: friendlivery-app
+            - secretRef:
+                name: friendlivery-postgres
+          env:
+            - name: SPRING_APPLICATION_JSON
+              value: >-
+                {"grpc":{"client":{"delivery-service":{"address":"static://delivery-service:9090","negotiationType":"PLAINTEXT"}}}}
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            tcpSocket:
+              port: http
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: flight-service
+  namespace: friendlivery
+spec:
+  type: ClusterIP
+  selector:
+    app: flight-service
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
