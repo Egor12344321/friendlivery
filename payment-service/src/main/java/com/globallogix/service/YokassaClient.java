@@ -7,11 +7,22 @@ import com.globallogix.dto.YooKassaPaymentResponse;
 import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
+import java.util.Map;
 import java.util.UUID;
 
 @Component
 @Slf4j
-public class YokassaClient {
+public class YokassaClient implements PaymentProvider {
+
+    @Override
+    public Confirmation createPayment(BigDecimal amount, String description, Map<String, String> metadata) {
+        YooKassaPaymentRequest request = new YooKassaPaymentRequest(amount,
+                new YooKassaPaymentRequest.Confirmation("redirect", "https://friendlivery.ru/success"),
+                description, metadata);
+        YooKassaPaymentResponse response = createPayment(request);
+        return new Confirmation(response.id(), response.confirmation().confirmationUrl(), response.description());
+    }
+
     public YooKassaPaymentResponse createPayment(YooKassaPaymentRequest request) {
         log.info("Creating payment in YooKassa: {}", request.description());
 
@@ -32,18 +43,22 @@ public class YokassaClient {
         );
     }
 
+    @Override
     public void capturePayment(String paymentId, BigDecimal price) {
         log.info("CAPTURING payment: id={}, amount={}", paymentId, price);
     }
 
+    @Override
     public void cancelPayment(String paymentId) {
         log.info("CANCELLING payment: id={}", paymentId);
     }
 
+    @Override
     public void refundPayment(String paymentId, BigDecimal amount) {
         log.info("REFUNDING payment: id={}, amount={}", paymentId, amount);
     }
 
+    @Override
     public void payoutToCourier(Long courierId, BigDecimal amount) {
         log.info("PAYOUT to courier: id={}, amount={}", courierId, amount);
     }

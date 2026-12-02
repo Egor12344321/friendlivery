@@ -1,10 +1,9 @@
 package com.globallogix.kafka;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.globallogix.service.PaymentOperations;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
-import com.globallogix.service.PaymentService;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.stereotype.Service;
 
@@ -13,8 +12,7 @@ import org.springframework.stereotype.Service;
 @RequiredArgsConstructor
 @Service
 public class PaymentKafkaListener {
-    private final ObjectMapper objectMapper;
-    private final PaymentService paymentService;
+    private final PaymentOperations paymentService;
 
     @KafkaListener(topics = "delivery.handover.confirmed")
     public void handleHandoverConfirmed(ConsumerRecord<String, DeliveryEventDto> record) {
@@ -23,7 +21,7 @@ public class PaymentKafkaListener {
             log.info("Received handover confirmed: {}", record.value());
 
             DeliveryEventDto event = record.value();
-            paymentService.createPayment(event);
+            paymentService.createPayment(event.getDeliveryId(), event.getSenderId(), event.getPrice());
         } catch (Exception e) {
             log.error("Error processing handover confirmed event: {}", record.value(), e);
         }
@@ -35,7 +33,7 @@ public class PaymentKafkaListener {
             log.info("Received delivery completed: {}", record.value());
 
             DeliveryEventDto event = record.value();
-            paymentService.captureFunds(event);
+            paymentService.captureFunds(event.getDeliveryId(), event.getCourierId(), event.getPrice());
         } catch (Exception e) {
             log.error("Error processing delivery completed event: {}", record.value(), e);
         }
@@ -47,7 +45,7 @@ public class PaymentKafkaListener {
         try {
             log.info("Received delivery cancelled: {}", record.value());
             DeliveryEventDto event = record.value();
-            paymentService.refundFunds(event);
+            paymentService.refundFunds(event.getDeliveryId(), event.getPrice());
         } catch (Exception e) {
             log.error("Error processing delivery cancelled event: {}", record.value(), e);
         }
