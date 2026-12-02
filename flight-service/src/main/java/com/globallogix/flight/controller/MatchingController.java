@@ -2,7 +2,7 @@ package com.globallogix.flight.controller;
 
 
 import com.globallogix.flight.dto.DeliveryDto;
-import com.globallogix.flight.service.MatchingService;
+import com.globallogix.flight.service.MatchingOperations;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
@@ -18,7 +18,7 @@ import java.util.List;
 @RequiredArgsConstructor
 @Tag(name = "Matching deliveries")
 public class MatchingController {
-    private final MatchingService matchingService;
+    private final MatchingOperations matchingService;
 
     @GetMapping("/deliveries")
     @Operation(description = "Получить все подходящие заявки на доставку для курьера в соответствии с его созданными маршрутами")

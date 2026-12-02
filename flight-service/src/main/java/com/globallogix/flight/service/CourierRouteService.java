@@ -15,11 +15,12 @@ import java.util.List;
 @Service
 @Slf4j
 @RequiredArgsConstructor
-public class CourierRouteService {
+public class CourierRouteService implements CourierRoutes {
     private final CourierRouteRepository courierRouteRepository;
 
 
     @Transactional
+    @Override
     public CourierRoute createRoute(Long userId, CourierRouteRequest request) {
         log.debug("FLIGHT-SERVICE: Create route for user {} started", userId);
         CourierRoute route = CourierRoute.builder()
@@ -35,6 +36,7 @@ public class CourierRouteService {
     }
 
 
+    @Override
     public List<CourierRoute> getUserRoutes(Long userId) {
         log.debug("FLIGHT-SERVICE: Started getting user's routes");
         List<CourierRoute> routes = courierRouteRepository.findByUserId(userId)

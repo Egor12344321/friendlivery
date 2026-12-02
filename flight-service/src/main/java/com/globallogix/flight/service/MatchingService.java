@@ -1,17 +1,14 @@
 package com.globallogix.flight.service;
 
 
-import com.globallogix.flight.client.DeliveryClient;
 import com.globallogix.flight.dto.DeliveryDto;
 import com.globallogix.flight.entity.CourierProfile;
 import com.globallogix.flight.entity.CourierRoute;
 import com.globallogix.flight.exception.custom_exceptions.RoutesNotFoundException;
-import com.globallogix.flight.kafka.events.DeliveryEventDto;
 import com.globallogix.flight.repository.CourierProfileRepository;
 import com.globallogix.flight.repository.CourierRouteRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
@@ -21,12 +18,13 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 @Slf4j
 
-public class MatchingService {
-    private final DeliveryClient deliveryClient;
+public class MatchingService implements MatchingOperations {
+    private final DeliveryAvailability deliveryAvailability;
     private final CourierProfileRepository courierProfileRepository;
     private final CourierRouteRepository courierRouteRepository;
-    private final KafkaTemplate<String, DeliveryEventDto> kafkaTemplate;
+    private final CourierNotificationPublisher notificationPublisher;
 
+    @Override
     public List<DeliveryDto> findMatchingDeliveries(Long courierId){
         log.debug("MATCHING-SERVICE: Поиск подходящих заявок для курьера: {}", courierId);
         CourierProfile profile = courierProfileRepository.findById(courierId)
@@ -34,7 +32,7 @@ public class MatchingService {
         List<CourierRoute> routes = courierRouteRepository.findByUserId(courierId)
                 .orElseThrow(() -> new RoutesNotFoundException("Courier`s routes not found"));
 
-        List<DeliveryDto> allDeliveries = deliveryClient.getAvailableDeliveries();
+        List<DeliveryDto> allDeliveries = deliveryAvailability.getAvailableDeliveries();
         log.info("Получено {} доступных заявок", allDeliveries.size());
         return allDeliveries.stream()
                 .filter(delivery -> matchesRoutes(delivery, routes))
@@ -79,8 +77,9 @@ public class MatchingService {
     }
 
 
-    public void findMatchingCouriers(DeliveryEventDto event) {
-        log.debug("Matching couriers started for delivery: {}", event.getDeliveryId());
+    @Override
+    public void findMatchingCouriers(DeliveryMatchRequest delivery) {
+        log.debug("Matching couriers started for delivery: {}", delivery.deliveryId());
         List<CourierRoute> routes = courierRouteRepository.findAll();
         if (routes.isEmpty()) {
             log.info("No courier routes found");
@@ -88,20 +87,15 @@ public class MatchingService {
         }
         log.info("Найдено всего routes: {}", routes.size());
         for (CourierRoute route : routes) {
-            log.info("Route: {}, fromAirport: {}, toAirport: {}; Delivery: fromAirport: {}, toAirport: {}", route.getId(), route.getDepartureAirport(), route.getArrivalAirport(), event.getFromAirport(), event.getToAirport());
+            log.info("Route: {}, fromAirport: {}, toAirport: {}; Delivery: fromAirport: {}, toAirport: {}", route.getId(), route.getDepartureAirport(), route.getArrivalAirport(), delivery.fromAirport(), delivery.toAirport());
 
-            if (route.getDepartureAirport().equals(event.getFromAirport()) &&
-                    route.getArrivalAirport().equals(event.getToAirport()) && event.getDeliveryDeadline().isAfter(route.getFlightDate())) {
+            if (route.getDepartureAirport().equals(delivery.fromAirport()) &&
+                    route.getArrivalAirport().equals(delivery.toAirport()) && delivery.deliveryDeadline().isAfter(route.getFlightDate())) {
                 log.info("Detect match route: {}", route.getId());
-                notifyCourier(route.getUserId(), event);
-
+                log.info("Notification to matched courier creation: {}", route.getUserId());
+                notificationPublisher.notifyMatchedCourier(route.getUserId(), delivery);
             }
         }
     }
 
-    private void notifyCourier(Long userId, DeliveryEventDto event) {
-        log.info("Notification to matched courier creation: {}", userId);
-        event.setCourierId(userId);
-        kafkaTemplate.send("courier.notifications", event);
-    }
 }

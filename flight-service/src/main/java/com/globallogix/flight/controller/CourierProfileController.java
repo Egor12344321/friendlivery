@@ -5,8 +5,8 @@ import com.globallogix.flight.dto.CourierRouteRequest;
 import com.globallogix.flight.dto.CreateCourierProfileRequest;
 import com.globallogix.flight.entity.CourierProfile;
 import com.globallogix.flight.entity.CourierRoute;
-import com.globallogix.flight.service.CourierProfileService;
-import com.globallogix.flight.service.CourierRouteService;
+import com.globallogix.flight.service.CourierProfiles;
+import com.globallogix.flight.service.CourierRoutes;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -24,8 +24,8 @@ import java.util.List;
 @Slf4j
 @Tag(name = "Courier Profile management")
 public class CourierProfileController {
-    private final CourierProfileService courierProfileService;
-    private final CourierRouteService courierRouteService;
+    private final CourierProfiles courierProfileService;
+    private final CourierRoutes courierRouteService;
 
     @PostMapping("/profile")
     @Operation(description = "Создать профиля курьера")

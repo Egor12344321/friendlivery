@@ -13,10 +13,11 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @RequiredArgsConstructor
 @Slf4j
-public class CourierProfileService {
+public class CourierProfileService implements CourierProfiles {
     private final CourierProfileRepository courierProfileRepository;
 
     @Transactional
+    @Override
     public CourierProfile createOrUpdateProfile(Long userId, CreateCourierProfileRequest request){
         log.debug("FLIGHT-SERVICE: Creation courier profile started");
         CourierProfile profile = courierProfileRepository.findById(userId)
@@ -29,6 +30,7 @@ public class CourierProfileService {
         return courierProfileRepository.save(profile);
     }
 
+    @Override
     public CourierProfile getProfile(Long userId){
         return courierProfileRepository.findByUserId(userId)
                 .orElseThrow(() -> new ProfileNotFoundException("Профиль с id: " + userId + " не найден"));

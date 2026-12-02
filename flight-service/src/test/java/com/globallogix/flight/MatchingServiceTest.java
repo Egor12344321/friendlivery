@@ -4,18 +4,18 @@ package com.globallogix.flight;
 import com.globallogix.flight.service.MatchingService;
 import org.junit.jupiter.api.Test;
 
-import com.globallogix.flight.client.DeliveryClient;
 import com.globallogix.flight.dto.DeliveryDto;
 import com.globallogix.flight.entity.CourierProfile;
 import com.globallogix.flight.entity.CourierRoute;
-import com.globallogix.flight.kafka.events.DeliveryEventDto;
+import com.globallogix.flight.service.CourierNotificationPublisher;
+import com.globallogix.flight.service.DeliveryAvailability;
+import com.globallogix.flight.service.DeliveryMatchRequest;
 import com.globallogix.flight.repository.CourierProfileRepository;
 import com.globallogix.flight.repository.CourierRouteRepository;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.kafka.core.KafkaTemplate;
 
 import java.time.LocalDate;
 import java.util.List;
@@ -29,7 +29,7 @@ import static org.mockito.Mockito.*;
 class MatchingServiceTest {
 
     @Mock
-    private DeliveryClient deliveryClient;
+    private DeliveryAvailability deliveryClient;
 
     @Mock
     private CourierProfileRepository courierProfileRepository;
@@ -38,7 +38,7 @@ class MatchingServiceTest {
     private CourierRouteRepository courierRouteRepository;
 
     @Mock
-    private KafkaTemplate<String, DeliveryEventDto> kafkaTemplate;
+    private CourierNotificationPublisher notificationPublisher;
 
     @InjectMocks
     private MatchingService matchingService;
@@ -83,11 +83,8 @@ class MatchingServiceTest {
 
     @Test
     void findMatchingCouriers() {
-        DeliveryEventDto event = new DeliveryEventDto();
-        event.setDeliveryId(1L);
-        event.setFromAirport("SVO");
-        event.setToAirport("JFK");
-        event.setDeliveryDeadline(LocalDate.parse("2025-12-12"));
+        DeliveryMatchRequest event = new DeliveryMatchRequest(null, 1L, null, null, null,
+                "SVO", "JFK", LocalDate.parse("2025-12-12"));
 
         CourierRoute matchingRoute = new CourierRoute();
         matchingRoute.setUserId(123L);
@@ -105,21 +102,21 @@ class MatchingServiceTest {
 
         matchingService.findMatchingCouriers(event);
 
-        verify(kafkaTemplate).send(eq("courier.notifications"), eq(event));
+        verify(notificationPublisher).notifyMatchedCourier(123L, event);
         verify(courierRouteRepository).findAll();
     }
 
     @Test
     void findMatchingCouriers_NoRoutes() {
-        DeliveryEventDto event = new DeliveryEventDto();
-        event.setDeliveryId(1L);
+        DeliveryMatchRequest event = new DeliveryMatchRequest(null, 1L, null, null, null,
+                null, null, null);
 
         when(courierRouteRepository.findAll()).thenReturn(List.of());
 
         matchingService.findMatchingCouriers(event);
 
         verify(courierRouteRepository).findAll();
-        verify(kafkaTemplate, never()).send(anyString(), any());
+        verifyNoInteractions(notificationPublisher);
     }
 
     @Test
