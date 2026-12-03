@@ -2,7 +2,17 @@
 
 При успешном пуше в `main` CI публикует образы с тегом полного SHA коммита и с тегом `latest`. Ручная выкатка выбирает один сервис, проверяет результат CI, находит digest образа в Docker Hub и обновляет Deployment через SSH на управляющем узле. GitHub запускает по одной выкатке за раз.
 
-## 1. Подготовить SSH-доступ
+## Выкатить версию или вернуться к предыдущей
+
+1. Дождись успешного CI после пуша в `main` и скопируй полный SHA из сводки сборки.
+2. Открой **Actions → Deploy to K3s → Run workflow**. Выбери `main`, нужный сервис и вставь SHA в `commit_sha`. Для первой проверки выбери `delivery-service`.
+3. Проверь три шага **Check that CI passed**, **Find the published Docker image** и **Deploy image and wait for readiness**. В сводке успешного запуска появятся сервис, SHA и digest образа.
+
+Для отката запусти тот же workflow с SHA предыдущей рабочей сборки. Перед откатом проверь совместимость старой версии со схемой БД. Базовый `kustomization.yaml` выставляет теги из YAML, поэтому обычные обновления образов выполняй через этот workflow.
+
+## Разовая настройка доступа
+
+### 1. Подготовить SSH-доступ
 
 На компьютере создай отдельную пару ключей для GitHub Actions. Для этого ключа оставь парольную фразу пустой, чтобы workflow мог подключаться автоматически.
 
@@ -30,7 +40,7 @@ nano /home/friendlivery-deploy/.ssh/authorized_keys
 awk -v host='АДРЕС_HOSTKEY' '{print host, $1, $2}' /etc/ssh/ssh_host_ed25519_key.pub
 ```
 
-## 2. Выдать ограниченный доступ к Kubernetes
+### 2. Выдать ограниченный доступ к Kubernetes
 
 Доступ привязан к пользователю `friendlivery-deploy` и семи Deployment в namespace `friendlivery`. Следующие команды выпускают клиентский сертификат на 90 дней и создают отдельный kubeconfig на HOSTKEY. При продлении повтори этот блок. Выполняй его в административной SSH-сессии:
 
@@ -80,7 +90,7 @@ sudo -u friendlivery-deploy /usr/local/bin/k3s kubectl --kubeconfig /home/friend
 sudo -u friendlivery-deploy /usr/local/bin/k3s kubectl --kubeconfig /home/friendlivery-deploy/.kube/config auth can-i get secrets
 ```
 
-## 3. Настроить GitHub Actions
+### 3. Настроить GitHub Actions
 
 В репозитории открой **Settings → Environments → New environment** и создай `production`. В **Deployment branches and tags** разреши ветку `main`. Добавь переменную и два секрета окружения:
 
@@ -89,11 +99,3 @@ sudo -u friendlivery-deploy /usr/local/bin/k3s kubectl --kubeconfig /home/friend
 | Variable | `K3S_SSH_HOST` | Публичный адрес HOSTKEY |
 | Secret | `K3S_SSH_KEY` | Приватный ключ `friendlivery-deploy`, без `.pub` |
 | Secret | `K3S_SSH_KNOWN_HOSTS` | Строка `known_hosts` из первого шага |
-
-## 4. Выкатить версию или вернуться к предыдущей
-
-1. Дождись успешного CI после пуша в `main`. Возьми полный SHA из сводки сборки.
-2. Открой **Actions → Deploy to K3s → Run workflow**. Выбери ветку `main`, нужный сервис и вставь SHA в `commit_sha`. Для первой проверки выбери `delivery-service`.
-3. Проверь шаги запуска. В сводке успешного деплоя будут сервис, SHA и digest образа. Готовность Deployment проверяется через `kubectl rollout status`.
-
-Для отката запусти тот же workflow с SHA предыдущей рабочей сборки. Образ вернётся к выбранной версии. Миграции БД управляются отдельно, поэтому перед откатом проверь совместимость старой версии со схемой. Применение базового `kustomization.yaml` снова выставляет теги из YAML, поэтому обычные обновления образов выполняй через этот workflow.

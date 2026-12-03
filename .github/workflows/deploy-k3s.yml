@@ -38,68 +38,51 @@ jobs:
     defaults:
       run:
         shell: bash
+    env:
+      SERVICE: ${{ inputs.service }}
+      COMMIT_SHA: ${{ inputs.commit_sha }}
 
     steps:
-      - name: Validate service and commit
-        id: release
+      - name: Check that CI passed
         env:
-          SERVICE: ${{ inputs.service }}
-          COMMIT_SHA: ${{ inputs.commit_sha }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          case "$SERVICE" in
-            delivery-service|auth-service|chat-service|flight-service|notifications-service|payment-service)
-              repository="epapakin/friendlivery-${SERVICE%-service}"
-              ;;
-            api-gateway)
-              repository="epapakin/friendlivery-gateway"
-              ;;
-            *)
-              echo '::error::Select a Friendlivery application from the service list.'
-              exit 1
-              ;;
-          esac
-
           if [[ ! "$COMMIT_SHA" =~ ^[0-9a-f]{40}$ ]]; then
             echo '::error::Use the full 40-character commit SHA shown in CI.'
             exit 1
           fi
 
-          printf 'repository=%s\n' "$repository" >> "$GITHUB_OUTPUT"
-
-      - name: Confirm CI passed for this commit
-        env:
-          COMMIT_SHA: ${{ inputs.commit_sha }}
-          GH_TOKEN: ${{ github.token }}
-        run: |
           successful_runs=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" \
             -f head_sha="$COMMIT_SHA" -f branch=main -f event=push -f status=success --jq '.total_count')
-
           if [[ "$successful_runs" == 0 ]]; then
             echo '::error::No successful CI run from a push to main for this commit.'
             exit 1
           fi
 
-      - name: Resolve the published image digest
+      - name: Find the published Docker image
         id: image
-        env:
-          IMAGE_REPOSITORY: ${{ steps.release.outputs.repository }}
-          COMMIT_SHA: ${{ inputs.commit_sha }}
         run: |
-          tag="$IMAGE_REPOSITORY:$COMMIT_SHA"
-          digest=$(docker buildx imagetools inspect "$tag" --format '{{json .Manifest}}' | jq -er '.digest')
+          case "$SERVICE" in
+            delivery-service|auth-service|chat-service|flight-service|notifications-service|payment-service)
+              repository="epapakin/friendlivery-${SERVICE%-service}" ;;
+            api-gateway) repository="epapakin/friendlivery-gateway" ;;
+            *) echo '::error::Select a Friendlivery service from the list.'; exit 1 ;;
+          esac
 
+          digest=$(docker buildx imagetools inspect "$repository:$COMMIT_SHA" \
+            --format '{{json .Manifest}}' | jq -er '.digest')
           if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
             echo '::error::Docker Hub did not return a valid image digest.'
             exit 1
           fi
+          printf 'reference=%s@%s\n' "$repository" "$digest" >> "$GITHUB_OUTPUT"
 
-          printf 'reference=%s@%s\n' "$IMAGE_REPOSITORY" "$digest" >> "$GITHUB_OUTPUT"
-
-      - name: Configure SSH with a pinned host key
+      - name: Deploy image and wait for readiness
         env:
           SSH_HOST: ${{ vars.K3S_SSH_HOST }}
           SSH_KEY: ${{ secrets.K3S_SSH_KEY }}
           SSH_KNOWN_HOSTS: ${{ secrets.K3S_SSH_KNOWN_HOSTS }}
+          IMAGE_REF: ${{ steps.image.outputs.reference }}
         run: |
           if [[ ! "$SSH_HOST" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ || -z "$SSH_KEY" || -z "$SSH_KNOWN_HOSTS" ]]; then
             echo '::error::Set K3S_SSH_HOST, K3S_SSH_KEY and K3S_SSH_KNOWN_HOSTS in the production environment.'
@@ -111,44 +94,21 @@ jobs:
           umask 077
           printf '%s\n' "$SSH_KEY" > "$ssh_dir/deploy_key"
           printf '%s\n' "$SSH_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
-          ssh-keygen -F "$SSH_HOST" -f "$ssh_dir/known_hosts" > /dev/null
 
-      - name: Update the Kubernetes Deployment and wait for readiness
-        env:
-          SSH_HOST: ${{ vars.K3S_SSH_HOST }}
-          SERVICE: ${{ inputs.service }}
-          IMAGE_REF: ${{ steps.image.outputs.reference }}
-        run: |
-          ssh_dir="$RUNNER_TEMP/friendlivery-ssh"
           ssh -T -i "$ssh_dir/deploy_key" -o BatchMode=yes -o IdentitiesOnly=yes \
             -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$ssh_dir/known_hosts" \
             -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=15 -o ServerAliveInterval=20 \
             -o ServerAliveCountMax=3 -l friendlivery-deploy "$SSH_HOST" \
             bash -s -- "$SERVICE" "$IMAGE_REF" <<'REMOTE'
           set -euo pipefail
-          service="$1"
-          image="$2"
-          kubectl=(/usr/local/bin/k3s kubectl --kubeconfig "$HOME/.kube/config" -n friendlivery)
-          deployment="deployment/$service"
-          image_path="{.spec.template.spec.containers[?(@.name==\"$service\")].image}"
-
-          previous=$("${kubectl[@]}" get "$deployment" -o "jsonpath=$image_path")
-          printf 'Previous image: %s\nNew image: %s\n' "$previous" "$image"
-          "${kubectl[@]}" set image "$deployment" "$service=$image"
-          "${kubectl[@]}" rollout status "$deployment" --timeout=18m
-
-          deployed=$("${kubectl[@]}" get "$deployment" -o "jsonpath=$image_path")
-          if [[ "$deployed" != "$image" ]]; then
-            printf 'Unexpected image after rollout: %s\n' "$deployed" >&2
-            exit 1
-          fi
+          export KUBECONFIG="$HOME/.kube/config"
+          kubectl=(/usr/local/bin/k3s kubectl -n friendlivery)
+          "${kubectl[@]}" set image "deployment/$1" "$1=$2"
+          "${kubectl[@]}" rollout status "deployment/$1" --timeout=18m
+          image_path="{.spec.template.spec.containers[?(@.name==\"$1\")].image}"
+          deployed=$("${kubectl[@]}" get "deployment/$1" -o "jsonpath=$image_path")
+          [[ "$deployed" == "$2" ]] || { printf 'Unexpected image after rollout: %s\n' "$deployed" >&2; exit 1; }
           REMOTE
 
-      - name: Record the deployed version
-        env:
-          SERVICE: ${{ inputs.service }}
-          COMMIT_SHA: ${{ inputs.commit_sha }}
-          IMAGE_REF: ${{ steps.image.outputs.reference }}
-        run: |
           printf '### Deployment complete\n\n- Service: `%s`\n- Commit: `%s`\n- Image: `%s`\n' \
             "$SERVICE" "$COMMIT_SHA" "$IMAGE_REF" >> "$GITHUB_STEP_SUMMARY"
