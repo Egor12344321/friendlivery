@@ -129,7 +129,7 @@ class DeliveryLifecycleTest {
             Delivery persisted = repository.findById(id).orElseThrow();
             assertThat(persisted.getStatus()).isEqualTo(DeliveryStatus.COURIER_FOUND);
             assertThat(persisted.getCourierId()).isEqualTo(successes.getFirst().courierId());
-            verify(eventPublisher).sendDeliveryAssigned(argThat(delivery ->
+            verify(eventPublisher).enqueueDeliveryAssigned(argThat(delivery ->
                     id.equals(delivery.getId()) && persisted.getCourierId().equals(delivery.getCourierId())));
             verifyNoMoreInteractions(eventPublisher);
         } finally {

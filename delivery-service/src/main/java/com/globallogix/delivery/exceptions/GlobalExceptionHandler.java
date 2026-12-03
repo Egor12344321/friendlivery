@@ -2,6 +2,7 @@ package com.globallogix.delivery.exceptions;
 
 
 import com.globallogix.delivery.dto.response.ErrorResponseDto;
+import com.globallogix.delivery.exceptions.custom_exceptions.DeliveryAccessDeniedException;
 import com.globallogix.delivery.exceptions.custom_exceptions.DeliveryNotAvailableException;
 import com.globallogix.delivery.exceptions.custom_exceptions.DeliveryNotFoundException;
 import lombok.extern.slf4j.Slf4j;
@@ -25,12 +26,18 @@ public class GlobalExceptionHandler {
         log.error("Handle exception", e);
         var errorDto = new ErrorResponseDto(
                 "Internal server error",
-                e.getMessage(),
+                "The request could not be completed",
                 LocalDateTime.now()
         );
         return ResponseEntity
                 .status(HttpStatus.INTERNAL_SERVER_ERROR)
                 .body(errorDto);
+    }
+
+    @ExceptionHandler(DeliveryAccessDeniedException.class)
+    public ResponseEntity<ErrorResponseDto> handleAccessDenied(DeliveryAccessDeniedException error) {
+        var response = new ErrorResponseDto("Forbidden", error.getMessage(), LocalDateTime.now());
+        return ResponseEntity.status(HttpStatus.FORBIDDEN).body(response);
     }
 
     @ExceptionHandler(DeliveryNotFoundException.class)

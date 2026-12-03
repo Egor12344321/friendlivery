@@ -5,6 +5,7 @@ import com.globallogix.delivery.annotations.GeoAudit;
 import com.globallogix.delivery.dto.response.DeliveryResponse;
 import com.globallogix.delivery.entity.Delivery;
 import com.globallogix.delivery.entity.DeliveryStatus;
+import com.globallogix.delivery.exceptions.custom_exceptions.DeliveryAccessDeniedException;
 import com.globallogix.delivery.exceptions.custom_exceptions.DeliveryNotAvailableException;
 import com.globallogix.delivery.exceptions.custom_exceptions.DeliveryNotFoundException;
 import com.globallogix.delivery.repository.DeliveryRepository;
@@ -12,8 +13,6 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.util.Assert;
 
 import java.time.LocalDateTime;
@@ -39,7 +38,7 @@ public class DeliveryAssignmentService implements DeliveryLifecycle {
             throw new DeliveryNotAvailableException("Delivery is not available to assign");
         }
 
-        publishAfterCommit(() -> eventPublisher.sendDeliveryAssigned(delivery));
+        eventPublisher.enqueueDeliveryAssigned(delivery);
         return DeliveryMapper.mapToDeliveryResponse(delivery);
     }
 
@@ -56,11 +55,11 @@ public class DeliveryAssignmentService implements DeliveryLifecycle {
             throw new DeliveryNotAvailableException("Delivery is not available to delete");
         }
         if (!delivery.getSenderId().equals(userId)){
-            throw new RuntimeException("Not authorized");
+            throw new DeliveryAccessDeniedException();
         }
         deliveryRepository.deleteById(deliveryId);
         log.info("Delivery deleted from db");
-        publishAfterCommit(() -> eventPublisher.sendDeliveryCancelled(delivery));
+        eventPublisher.enqueueDeliveryCancelled(delivery);
     }
 
 
@@ -71,13 +70,13 @@ public class DeliveryAssignmentService implements DeliveryLifecycle {
         log.debug("SERVICE: confirmDeliveryBySender started");
         Delivery delivery = findForUpdate(deliveryId);
         if (!delivery.getSenderId().equals(senderId)) {
-            throw new RuntimeException("Not authorized");
+            throw new DeliveryAccessDeniedException();
         }
         requireStatus(delivery, DeliveryStatus.COURIER_FOUND);
         delivery.setStatus(DeliveryStatus.PICKUP_PENDING);
         delivery.setSenderAcceptedAt(LocalDateTime.now());
 
-        publishAfterCommit(() -> eventPublisher.sendHandoverConfirmed(delivery));
+        eventPublisher.enqueueHandoverConfirmed(delivery);
         return DeliveryMapper.mapToDeliveryResponse(deliveryRepository.save(delivery));
     }
 
@@ -89,7 +88,7 @@ public class DeliveryAssignmentService implements DeliveryLifecycle {
         log.debug("SERVICE: confirmDeliveryByCourier started");
         Delivery delivery = findForUpdate(deliveryId);
         if (courierId == null || !courierId.equals(delivery.getCourierId())) {
-            throw new RuntimeException("Not authorized");
+            throw new DeliveryAccessDeniedException();
         }
         requireStatus(delivery, DeliveryStatus.PICKUP_PENDING);
         delivery.setCourierAcceptedAt(LocalDateTime.now());
@@ -106,7 +105,7 @@ public class DeliveryAssignmentService implements DeliveryLifecycle {
 
         Delivery delivery = findForUpdate(deliveryId);
         if (courierId == null || !courierId.equals(delivery.getCourierId())) {
-            throw new RuntimeException("Not authorized");
+            throw new DeliveryAccessDeniedException();
         }
         requireStatus(delivery, DeliveryStatus.IN_PROGRESS);
         delivery.setStatus(DeliveryStatus.ARRIVED);
@@ -121,11 +120,11 @@ public class DeliveryAssignmentService implements DeliveryLifecycle {
 
         Delivery delivery = findForUpdate(deliveryId);
         if (!delivery.getSenderId().equals(senderId)) {
-            throw new RuntimeException("Not authorized");
+            throw new DeliveryAccessDeniedException();
         }
         requireStatus(delivery, DeliveryStatus.ARRIVED);
         delivery.setStatus(DeliveryStatus.DELIVERED);
-        publishAfterCommit(() -> eventPublisher.sendDeliveryCompleted(delivery));
+        eventPublisher.enqueueDeliveryCompleted(delivery);
         return DeliveryMapper.mapToDeliveryResponse(deliveryRepository.save(delivery));
     }
 
@@ -140,12 +139,4 @@ public class DeliveryAssignmentService implements DeliveryLifecycle {
         }
     }
 
-    private void publishAfterCommit(Runnable publishEvent) {
-        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-            @Override
-            public void afterCommit() {
-                publishEvent.run();
-            }
-        });
-    }
 }

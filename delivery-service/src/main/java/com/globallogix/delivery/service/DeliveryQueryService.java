@@ -4,7 +4,6 @@ package com.globallogix.delivery.service;
 import com.globallogix.delivery.dto.response.DeliveryResponse;
 import com.globallogix.delivery.entity.Delivery;
 import com.globallogix.delivery.entity.DeliveryStatus;
-import com.globallogix.delivery.exceptions.custom_exceptions.DeliveryNotAvailableException;
 import com.globallogix.delivery.exceptions.custom_exceptions.DeliveryNotFoundException;
 import com.globallogix.delivery.repository.DeliveryRepository;
 import lombok.RequiredArgsConstructor;
@@ -35,24 +34,16 @@ public class DeliveryQueryService implements DeliveryQueries {
     @Override
     public List<DeliveryResponse> getUserDeliveries(Long userId){
         log.debug("Getting user's: {} deliveries started", userId);
-        try {
-            List<Delivery> deliveries = deliveryRepository.findBySenderId(userId);
-            return deliveries.stream().map(DeliveryMapper::mapToDeliveryResponse).toList();
-        } catch (Exception e){
-            throw new DeliveryNotFoundException("User's deliveries not found");
-        }
+        List<Delivery> deliveries = deliveryRepository.findBySenderId(userId);
+        return deliveries.stream().map(DeliveryMapper::mapToDeliveryResponse).toList();
     }
 
     @Transactional(readOnly = true)
     @Override
     public List<DeliveryResponse> getAllDeliveries(){
         log.debug("Getting all deliveries");
-        try {
-            List<Delivery> deliveries = deliveryRepository.findAll();
-            return deliveries.stream().map(DeliveryMapper::mapToDeliveryResponse).toList();
-        } catch (Exception e){
-            throw new DeliveryNotFoundException("Deliveries not found");
-        }
+        List<Delivery> deliveries = deliveryRepository.findAll();
+        return deliveries.stream().map(DeliveryMapper::mapToDeliveryResponse).toList();
     }
 
 
@@ -60,12 +51,8 @@ public class DeliveryQueryService implements DeliveryQueries {
     @Override
     public List<DeliveryResponse> findAvailableDeliveries(){
         log.debug("Getting all available deliveries");
-        try {
-            List<Delivery> deliveries = findUnassignedDeliveries(DeliveryStatus.SEARCHING);
-            return deliveries.stream().map(DeliveryMapper::mapToDeliveryResponse).toList();
-        } catch (Exception e){
-            throw new DeliveryNotAvailableException("No available deliveries");
-        }
+        List<Delivery> deliveries = findUnassignedDeliveries(DeliveryStatus.SEARCHING);
+        return deliveries.stream().map(DeliveryMapper::mapToDeliveryResponse).toList();
     }
 
     @Override

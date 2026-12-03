@@ -7,8 +7,6 @@ import com.globallogix.delivery.entity.Delivery;
 import com.globallogix.delivery.entity.DeliveryStatus;
 import com.globallogix.delivery.repository.DeliveryRepository;
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -17,11 +15,10 @@ import java.math.RoundingMode;
 
 @Service
 @RequiredArgsConstructor
-@Slf4j
 public class DeliveryCreationService implements DeliveryCreator {
 
     private final DeliveryRepository deliveryRepository;
-    private final  EventPublisher eventPublisher;
+    private final EventPublisher eventPublisher;
 
 
     @Transactional
@@ -40,10 +37,8 @@ public class DeliveryCreationService implements DeliveryCreator {
                 .senderId(senderId)
                 .deliveryDeadline(request.deliveryDeadline())
                 .build();
-        ;
         Delivery savedDelivery = deliveryRepository.save(delivery);
-        log.info("Delivery saved to db successfully");
-        eventPublisher.sendDeliveryCreated(delivery);
+        eventPublisher.enqueueDeliveryCreated(savedDelivery);
 
 
         return DeliveryMapper.mapToDeliveryResponse(savedDelivery);

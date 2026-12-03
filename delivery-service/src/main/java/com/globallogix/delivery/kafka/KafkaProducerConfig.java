@@ -24,6 +24,8 @@ public class KafkaProducerConfig {
     ) {
         Map<String, Object> configProperties = new HashMap<>();
         configProperties.put(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, "kafka:9092");
+        configProperties.put(ProducerConfig.ACKS_CONFIG, "all");
+        configProperties.put(ProducerConfig.ENABLE_IDEMPOTENCE_CONFIG, true);
 
         JsonSerializer<DeliveryEventDto> serializer = new JsonSerializer<>(objectMapper);
         serializer.setAddTypeInfo(false);

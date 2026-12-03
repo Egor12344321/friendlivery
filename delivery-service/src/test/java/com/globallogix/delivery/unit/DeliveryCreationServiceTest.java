@@ -60,7 +60,7 @@ class DeliveryCreationServiceTest {
         assertEquals(new BigDecimal("550"), result.price());
 
         verify(deliveryRepository).save(any(Delivery.class));
-        verify(eventPublisher).sendDeliveryCreated(any(Delivery.class));
+        verify(eventPublisher).enqueueDeliveryCreated(any(Delivery.class));
     }
 
     @Test

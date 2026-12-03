@@ -4,7 +4,6 @@ package com.globallogix.delivery.unit;
 import com.globallogix.delivery.dto.response.DeliveryResponse;
 import com.globallogix.delivery.entity.Delivery;
 import com.globallogix.delivery.entity.DeliveryStatus;
-import com.globallogix.delivery.exceptions.custom_exceptions.DeliveryNotAvailableException;
 import com.globallogix.delivery.exceptions.custom_exceptions.DeliveryNotFoundException;
 import com.globallogix.delivery.repository.DeliveryRepository;
 import com.globallogix.delivery.service.DeliveryQueryService;
@@ -13,6 +12,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.DataAccessResourceFailureException;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -98,12 +98,13 @@ class DeliveryQueryServiceTest {
     }
 
     @Test
-    void getUserDeliveries_NotFound() {
+    void getUserDeliveries_PropagatesDatabaseFailure() {
         Long userId = 123L;
-        when(deliveryRepository.findBySenderId(userId)).thenThrow(new RuntimeException("DB error"));
+        var failure = new DataAccessResourceFailureException("Database unavailable");
+        when(deliveryRepository.findBySenderId(userId)).thenThrow(failure);
 
-        assertThrows(DeliveryNotFoundException.class, () ->
-                deliveryQueryService.getUserDeliveries(userId));
+        assertSame(failure, assertThrows(DataAccessResourceFailureException.class, () ->
+                deliveryQueryService.getUserDeliveries(userId)));
 
         verify(deliveryRepository).findBySenderId(userId);
     }
@@ -123,11 +124,12 @@ class DeliveryQueryServiceTest {
     }
 
     @Test
-    void getAllDeliveries_NotFound() {
-        when(deliveryRepository.findAll()).thenThrow(new RuntimeException("DB error"));
+    void getAllDeliveries_PropagatesDatabaseFailure() {
+        var failure = new DataAccessResourceFailureException("Database unavailable");
+        when(deliveryRepository.findAll()).thenThrow(failure);
 
-        assertThrows(DeliveryNotFoundException.class, () ->
-                deliveryQueryService.getAllDeliveries());
+        assertSame(failure, assertThrows(DataAccessResourceFailureException.class,
+                deliveryQueryService::getAllDeliveries));
 
         verify(deliveryRepository).findAll();
     }
@@ -150,12 +152,13 @@ class DeliveryQueryServiceTest {
     }
 
     @Test
-    void findAvailableDeliveries_NotAvailable() {
+    void findAvailableDeliveries_PropagatesDatabaseFailure() {
+        var failure = new DataAccessResourceFailureException("Database unavailable");
         when(deliveryRepository.findByStatusAndCourierIdIsNull(DeliveryStatus.SEARCHING))
-                .thenThrow(new RuntimeException("No deliveries"));
+                .thenThrow(failure);
 
-        assertThrows(DeliveryNotAvailableException.class, () ->
-                deliveryQueryService.findAvailableDeliveries());
+        assertSame(failure, assertThrows(DataAccessResourceFailureException.class,
+                deliveryQueryService::findAvailableDeliveries));
 
         verify(deliveryRepository).findByStatusAndCourierIdIsNull(DeliveryStatus.SEARCHING);
     }
