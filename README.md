@@ -94,6 +94,10 @@ mvn clean package
 docker-compose up -d
 ```
 
+### Ручной деплой в Kubernetes
+
+GitHub Actions публикует образы с тегом коммита. Чтобы выкатить один сервис, открой **Actions → Deploy to K3s → Run workflow** и выбери сервис и SHA из успешной сборки `main`. [Подключение HOSTKEY и проверка первой выкатки](k8s/DEPLOY.md).
+
 ##  Демонстрация полного цикла
 ### Демонстрация работы интеграции с DaData (добавил после демонстрации полного цикла)
 ![img_1.png](images/logs_dadata.png)

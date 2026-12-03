@@ -1,0 +1,31 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: friendlivery-deploy
+  namespace: friendlivery
+rules:
+  - apiGroups: [apps]
+    resources: [deployments]
+    resourceNames:
+      - api-gateway
+      - auth-service
+      - chat-service
+      - delivery-service
+      - flight-service
+      - notifications-service
+      - payment-service
+    verbs: [get, list, patch, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: friendlivery-deploy
+  namespace: friendlivery
+subjects:
+  - kind: User
+    name: friendlivery-deploy
+    apiGroup: rbac.authorization.k8s.io
+roleRef:
+  kind: Role
+  name: friendlivery-deploy
+  apiGroup: rbac.authorization.k8s.io
