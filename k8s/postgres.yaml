@@ -31,6 +31,14 @@ spec:
       containers:
         - name: postgres
           image: postgres:13
+          args: ["postgres", "-c", "shared_buffers=64MB"]
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 400m
+              memory: 256Mi
           ports:
             - name: postgres
               containerPort: 5432

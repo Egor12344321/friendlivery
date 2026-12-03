@@ -16,12 +16,21 @@ spec:
       containers:
         - name: flight-service
           image: epapakin/friendlivery-flight:latest
+          resources:
+            requests:
+              cpu: 80m
+              memory: 224Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
           envFrom:
             - configMapRef:
                 name: friendlivery-app
             - secretRef:
                 name: friendlivery-postgres
           env:
+            - name: JAVA_TOOL_OPTIONS
+              value: "-Xms64m -Xmx192m"
             - name: SPRING_APPLICATION_JSON
               value: >-
                 {"grpc":{"client":{"delivery-service":{"address":"static://delivery-service:9090","negotiationType":"PLAINTEXT"}}}}

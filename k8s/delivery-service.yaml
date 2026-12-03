@@ -16,12 +16,21 @@ spec:
       containers:
         - name: delivery-service
           image: epapakin/friendlivery-delivery:latest
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 600m
+              memory: 512Mi
           envFrom:
             - configMapRef:
                 name: friendlivery-app
             - secretRef:
                 name: friendlivery-postgres
           env:
+            - name: JAVA_TOOL_OPTIONS
+              value: "-Xms64m -Xmx192m"
             - name: SPRING_DATASOURCE_URL
               value: jdbc:postgresql://postgres-db:5432/globallogix?currentSchema=delivery_schema
           ports:

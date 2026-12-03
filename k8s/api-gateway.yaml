@@ -16,10 +16,19 @@ spec:
       containers:
         - name: api-gateway
           image: epapakin/friendlivery-gateway:latest
+          resources:
+            requests:
+              cpu: 75m
+              memory: 160Mi
+            limits:
+              cpu: 400m
+              memory: 384Mi
           envFrom:
             - secretRef:
                 name: friendlivery-jwt
           env:
+            - name: JAVA_TOOL_OPTIONS
+              value: "-Xms64m -Xmx160m"
             - name: SPRING_DATA_REDIS_HOST
               value: redis-cache
             - name: SPRING_REDIS_HOST

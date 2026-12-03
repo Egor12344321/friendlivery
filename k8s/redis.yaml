@@ -16,6 +16,14 @@ spec:
       containers:
         - name: redis
           image: redis:7-alpine
+          args: ["redis-server", "--maxmemory", "64mb"]
+          resources:
+            requests:
+              cpu: 25m
+              memory: 32Mi
+            limits:
+              cpu: 100m
+              memory: 128Mi
           ports:
             - name: redis
               containerPort: 6379

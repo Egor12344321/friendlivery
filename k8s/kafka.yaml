@@ -51,6 +51,13 @@ spec:
       containers:
         - name: kafka
           image: apache/kafka:3.7.0
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 600m
+              memory: 512Mi
           command: ["/bin/sh", "-ec"]
           args:
             - |
@@ -70,6 +77,8 @@ spec:
                   fieldPath: metadata.name
             - name: CLUSTER_ID
               value: "5L6g3nShT-eMCtK--X86sw"
+            - name: KAFKA_HEAP_OPTS
+              value: "-Xms128m -Xmx256m"
             - name: KAFKA_PROCESS_ROLES
               value: broker,controller
             - name: KAFKA_LISTENERS

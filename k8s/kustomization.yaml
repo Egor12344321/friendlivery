@@ -13,5 +13,3 @@ resources:
   - payment-service.yaml
   - notifications-service.yaml
   - chat-service.yaml
-  - prometheus.yaml
-  - grafana.yaml
