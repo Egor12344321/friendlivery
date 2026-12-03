@@ -1,20 +1,26 @@
 package com.globallogix.delivery.integration;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.globallogix.delivery.aop.GeoAspect;
 import com.globallogix.delivery.client.IpLocationLookup;
 import com.globallogix.delivery.config.GeoAuditConfig;
+import com.globallogix.delivery.config.ObjectMapperConfiguration;
 import com.globallogix.delivery.dto.response.DeliveryResponse;
 import com.globallogix.delivery.entity.Delivery;
 import com.globallogix.delivery.entity.DeliveryStatus;
 import com.globallogix.delivery.exceptions.custom_exceptions.DeliveryNotAvailableException;
+import com.globallogix.delivery.kafka.DeliveryEventOutbox;
+import com.globallogix.delivery.kafka.events.DeliveryEventDto;
+import com.globallogix.delivery.repository.DeliveryOutboxRepository;
 import com.globallogix.delivery.repository.DeliveryRepository;
 import com.globallogix.delivery.service.DeliveryAssignmentService;
 import com.globallogix.delivery.service.DeliveryLifecycle;
-import com.globallogix.delivery.service.EventPublisher;
 import org.hibernate.resource.jdbc.spi.StatementInspector;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.autoconfigure.ImportAutoConfiguration;
+import org.springframework.boot.autoconfigure.jackson.JacksonAutoConfiguration;
 import org.springframework.boot.autoconfigure.orm.jpa.HibernatePropertiesCustomizer;
 import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase;
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
@@ -45,11 +51,8 @@ import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyNoInteractions;
-import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 @DataJpaTest(properties = {
@@ -62,7 +65,9 @@ import static org.mockito.Mockito.when;
         "spring.jpa.hibernate.ddl-auto=create-drop"
 }, showSql = false)
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
-@Import({DeliveryAssignmentService.class, GeoAspect.class, GeoAuditConfig.class, DeliveryLifecycleTest.TestConfig.class})
+@ImportAutoConfiguration(JacksonAutoConfiguration.class)
+@Import({DeliveryAssignmentService.class, DeliveryEventOutbox.class, ObjectMapperConfiguration.class,
+        GeoAspect.class, GeoAuditConfig.class, DeliveryLifecycleTest.TestConfig.class})
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 class DeliveryLifecycleTest {
 
@@ -71,11 +76,12 @@ class DeliveryLifecycleTest {
 
     @Autowired private DeliveryLifecycle service;
     @Autowired private DeliveryRepository repository;
+    @Autowired private DeliveryOutboxRepository outbox;
+    @Autowired private ObjectMapper objectMapper;
     @Autowired private JdbcTemplate jdbc;
     @Autowired private PlatformTransactionManager transactionManager;
     @Autowired private DeliveryUpdates deliveryUpdates;
 
-    @MockitoBean private EventPublisher eventPublisher;
     @MockitoBean private IpLocationLookup ipApiClient;
 
     @DynamicPropertySource
@@ -89,11 +95,12 @@ class DeliveryLifecycleTest {
     @AfterEach
     void cleanUp() {
         RequestContextHolder.resetRequestAttributes();
+        outbox.deleteAll();
         repository.deleteAll();
     }
 
     @Test
-    void concurrentAssignmentsPersistOneCourierAndPublishOneEvent() throws Exception {
+    void concurrentAssignmentsPersistOneCourierAndQueueOneEvent() throws Exception {
         Long id = createDelivery(DeliveryStatus.SEARCHING, null).getId();
         var executor = Executors.newFixedThreadPool(2);
         var attempts = new ArrayList<Future<DeliveryResponse>>();
@@ -129,9 +136,13 @@ class DeliveryLifecycleTest {
             Delivery persisted = repository.findById(id).orElseThrow();
             assertThat(persisted.getStatus()).isEqualTo(DeliveryStatus.COURIER_FOUND);
             assertThat(persisted.getCourierId()).isEqualTo(successes.getFirst().courierId());
-            verify(eventPublisher).enqueueDeliveryAssigned(argThat(delivery ->
-                    id.equals(delivery.getId()) && persisted.getCourierId().equals(delivery.getCourierId())));
-            verifyNoMoreInteractions(eventPublisher);
+            var events = outbox.findAll();
+            assertThat(events).singleElement().satisfies(event -> {
+                assertThat(event.getDeliveryId()).isEqualTo(id);
+                assertThat(event.getTopic()).isEqualTo("delivery.assigned");
+            });
+            var payload = objectMapper.readValue(events.getFirst().getPayload(), DeliveryEventDto.class);
+            assertThat(payload.getCourierId()).isEqualTo(persisted.getCourierId());
         } finally {
             deliveryUpdates.watch(null);
             executor.shutdownNow();
@@ -147,7 +158,7 @@ class DeliveryLifecycleTest {
                 .isInstanceOf(DeliveryNotAvailableException.class);
 
         assertThat(repository.findById(id).orElseThrow().getStatus()).isEqualTo(DeliveryStatus.IN_PROGRESS);
-        verifyNoInteractions(eventPublisher);
+        assertThat(outbox.findAll()).isEmpty();
     }
 
     @Test
@@ -167,16 +178,20 @@ class DeliveryLifecycleTest {
     }
 
     @Test
-    void doesNotPublishHandoverWhenItsTransactionRollsBack() {
+    void rollsBackHandoverAndItsOutboxEventTogether() {
         Long id = createDelivery(DeliveryStatus.COURIER_FOUND, COURIER_ID).getId();
 
         new TransactionTemplate(transactionManager).executeWithoutResult(transaction -> {
             service.confirmDeliveryBySender(id, SENDER_ID);
+            assertThat(outbox.findAll()).singleElement().satisfies(event -> {
+                assertThat(event.getDeliveryId()).isEqualTo(id);
+                assertThat(event.getTopic()).isEqualTo("delivery.handover.confirmed");
+            });
             transaction.setRollbackOnly();
         });
 
         assertThat(repository.findById(id).orElseThrow().getStatus()).isEqualTo(DeliveryStatus.COURIER_FOUND);
-        verifyNoInteractions(eventPublisher);
+        assertThat(outbox.findAll()).isEmpty();
     }
 
     private void setRequestHeaders() {
