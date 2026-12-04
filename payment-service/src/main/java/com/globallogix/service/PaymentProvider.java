@@ -7,6 +7,8 @@ public interface PaymentProvider {
 
     Confirmation createPayment(String operationKey, BigDecimal amount, String description, Map<String, String> metadata);
 
+    String getPaymentStatus(String paymentId);
+
     void capturePayment(String operationKey, String paymentId, BigDecimal amount);
 
     void cancelPayment(String operationKey, String paymentId);

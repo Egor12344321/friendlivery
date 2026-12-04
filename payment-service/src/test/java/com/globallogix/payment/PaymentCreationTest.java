@@ -1,5 +1,7 @@
 package com.globallogix.payment;
 
+import com.globallogix.dto.YooKassaPaymentRequest;
+import com.globallogix.dto.YooKassaPaymentResponse;
 import com.globallogix.entity.Payment;
 import com.globallogix.entity.PaymentNotificationOutbox;
 import com.globallogix.repository.PaymentNotificationOutboxRepository;
@@ -7,6 +9,7 @@ import com.globallogix.repository.PaymentRepository;
 import com.globallogix.service.PaymentProvider;
 import com.globallogix.service.PaymentService;
 import com.globallogix.service.YokassaClient;
+import com.globallogix.service.YooKassaPaymentApi;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
@@ -20,7 +23,6 @@ import java.util.Map;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.any;
 import static org.mockito.Mockito.argThat;
@@ -44,6 +46,9 @@ class PaymentCreationTest {
 
     @Mock
     private PlatformTransactionManager transactionManager;
+
+    @Mock
+    private YooKassaPaymentApi paymentApi;
 
     @InjectMocks
     private PaymentService service;
@@ -103,14 +108,23 @@ class PaymentCreationTest {
     }
 
     @Test
-    void simulatedProviderReturnsTheSameConfirmationForTheSameOperationKey() {
-        var stub = new YokassaClient();
-        var first = stub.createPayment("payment:create:42", BigDecimal.TEN, "Payment", Map.of());
-        var replay = stub.createPayment("payment:create:42", BigDecimal.TEN, "Payment", Map.of());
-        var other = stub.createPayment("payment:create:43", BigDecimal.TEN, "Payment", Map.of());
+    void createsTwoStagePaymentAndReturnsProviderConfirmation() {
+        var client = new YokassaClient(paymentApi, "https://example.test/return");
+        var amount = new BigDecimal("10.00");
+        var metadata = Map.of("delivery_id", "42");
+        var request = new YooKassaPaymentRequest(
+                new YooKassaPaymentRequest.Amount(amount, "RUB"),
+                false,
+                new YooKassaPaymentRequest.Confirmation("redirect", "https://example.test/return"),
+                "Payment",
+                metadata
+        );
+        when(paymentApi.createPayment("payment:create:42", request)).thenReturn(
+                new YooKassaPaymentResponse("external-42", "pending",
+                        new YooKassaPaymentResponse.Confirmation("https://example.test/confirm"), "Payment"));
 
-        assertEquals(first, replay);
-        assertNotEquals(first.id(), other.id());
+        assertEquals(new PaymentProvider.Confirmation("external-42", "https://example.test/confirm", "Payment"),
+                client.createPayment("payment:create:42", BigDecimal.TEN, "Payment", metadata));
     }
 
     private SimpleTransactionStatus stubTransaction() {

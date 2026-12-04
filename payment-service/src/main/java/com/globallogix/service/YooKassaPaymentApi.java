@@ -2,12 +2,12 @@ package com.globallogix.service;
 
 import com.globallogix.dto.YooKassaPaymentRequest;
 import com.globallogix.dto.YooKassaPaymentResponse;
+import io.github.resilience4j.circuitbreaker.annotation.CircuitBreaker;
+import io.github.resilience4j.ratelimiter.annotation.RateLimiter;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
-
-import java.util.function.Supplier;
 
 @Component
 public class YooKassaPaymentApi {
@@ -25,13 +25,13 @@ public class YooKassaPaymentApi {
         this.secretKey = secretKey;
     }
 
+    @CircuitBreaker(name = "yookassa")
+    @RateLimiter(name = "yookassa")
     public YooKassaPaymentResponse createPayment(
             String operationKey,
             YooKassaPaymentRequest request
     ) {
-        if (shopId.isBlank() || secretKey.isBlank()) {
-            throw new IllegalStateException("YooKassa credentials are missing");
-        }
+        requireCredentials();
 
         YooKassaPaymentResponse response = restClient.post()
                 .uri("/v3/payments")
@@ -45,7 +45,33 @@ public class YooKassaPaymentApi {
         if (response == null) {
             throw new IllegalStateException("YooKassa returned an empty payment response");
         }
-        
+
         return response;
+    }
+
+    @CircuitBreaker(name = "yookassa")
+    @RateLimiter(name = "yookassa")
+    public String getPaymentStatus(String paymentId) {
+        if (paymentId == null || paymentId.isBlank()) {
+            throw new IllegalArgumentException("YooKassa payment ID is required");
+        }
+        requireCredentials();
+
+        YooKassaPaymentResponse response = restClient.get()
+                .uri("/v3/payments/{paymentId}", paymentId)
+                .headers(headers -> headers.setBasicAuth(shopId, secretKey))
+                .retrieve()
+                .body(YooKassaPaymentResponse.class);
+
+        if (response == null || response.status() == null || response.status().isBlank()) {
+            throw new IllegalStateException("YooKassa did not return a payment status");
+        }
+        return response.status();
+    }
+
+    private void requireCredentials() {
+        if (shopId.isBlank() || secretKey.isBlank()) {
+            throw new IllegalArgumentException("YooKassa credentials are missing");
+        }
     }
 }

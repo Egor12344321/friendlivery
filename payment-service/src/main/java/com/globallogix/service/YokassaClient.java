@@ -1,66 +1,69 @@
 package com.globallogix.service;
 
-
-import lombok.extern.slf4j.Slf4j;
 import com.globallogix.dto.YooKassaPaymentRequest;
-import com.globallogix.dto.YooKassaPaymentResponse;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
-import java.nio.charset.StandardCharsets;
+import java.math.RoundingMode;
 import java.util.Map;
-import java.util.UUID;
 
 @Component
-@Slf4j
 public class YokassaClient implements PaymentProvider {
+    private final YooKassaPaymentApi paymentApi;
+    private final String returnUrl;
+
+    public YokassaClient(
+            YooKassaPaymentApi paymentApi,
+            @Value("${YOOKASSA_RETURN_URL:https://example.com/}") String returnUrl
+    ) {
+        this.paymentApi = paymentApi;
+        this.returnUrl = returnUrl;
+    }
 
     @Override
     public Confirmation createPayment(String operationKey, BigDecimal amount, String description,
                                       Map<String, String> metadata) {
-        YooKassaPaymentRequest request = new YooKassaPaymentRequest(amount,
-                new YooKassaPaymentRequest.Confirmation("redirect", "https://friendlivery.ru/success"),
-                description, metadata);
-        YooKassaPaymentResponse response = createPayment(operationKey, request);
-        return new Confirmation(response.id(), response.confirmation().confirmationUrl(), response.description());
-    }
-
-    private YooKassaPaymentResponse createPayment(String operationKey, YooKassaPaymentRequest request) {
-        log.info("Creating payment in YooKassa: {}", request.description());
-
-        String externalId = "yk_" + UUID.nameUUIDFromBytes(operationKey.getBytes(StandardCharsets.UTF_8));
-        String confirmationUrl = "http://localhost:8080/mock/yookassa/payment/" + externalId;
-
-        return new YooKassaPaymentResponse(
-                externalId,                    // ID в системе ЮKassa
-                "pending",
+        var request = new YooKassaPaymentRequest(
+                new YooKassaPaymentRequest.Amount(amount.setScale(2, RoundingMode.UNNECESSARY), "RUB"),
                 false,
-                request.amount(),
-                new YooKassaPaymentResponse.Confirmation("redirect", confirmationUrl),
-                java.time.Instant.now(),
-                request.description(),
-                request.metadata()
+                new YooKassaPaymentRequest.Confirmation("redirect", returnUrl),
+                description,
+                metadata
         );
+
+        var response = paymentApi.createPayment(operationKey, request);
+        var confirmation = response.confirmation();
+        if (response.id() == null || response.id().isBlank()
+                || confirmation == null || confirmation.confirmationUrl() == null
+                || confirmation.confirmationUrl().isBlank()) {
+            throw new IllegalStateException("YooKassa did not return a payment ID and confirmation URL");
+        }
+        return new Confirmation(response.id(), confirmation.confirmationUrl(), description);
     }
 
     @Override
-    public void capturePayment(String operationKey, String paymentId, BigDecimal price) {
-        log.info("CAPTURING payment: key={}, id={}, amount={}", operationKey, paymentId, price);
+    public String getPaymentStatus(String paymentId) {
+        return paymentApi.getPaymentStatus(paymentId);
+    }
+
+    @Override
+    public void capturePayment(String operationKey, String paymentId, BigDecimal amount) {
+        throw new UnsupportedOperationException("YooKassa capture is not implemented");
     }
 
     @Override
     public void cancelPayment(String operationKey, String paymentId) {
-        log.info("CANCELLING payment: key={}, id={}", operationKey, paymentId);
+        throw new UnsupportedOperationException("YooKassa cancellation is not implemented");
     }
 
     @Override
     public void refundPayment(String operationKey, String paymentId, BigDecimal amount) {
-        log.info("REFUNDING payment: key={}, id={}, amount={}", operationKey, paymentId, amount);
+        throw new UnsupportedOperationException("YooKassa refund is not implemented");
     }
 
     @Override
     public void payoutToCourier(String operationKey, Long courierId, BigDecimal amount) {
-        log.info("PAYOUT to courier: key={}, id={}, amount={}", operationKey, courierId, amount);
+        throw new UnsupportedOperationException("YooKassa courier payout is not implemented");
     }
-
 }

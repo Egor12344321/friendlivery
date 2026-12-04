@@ -1,18 +1,17 @@
 package com.globallogix.dto;
 
-import java.math.BigDecimal;
-import java.time.Instant;
-import java.util.Map;
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.annotation.JsonProperty;
 
-public record YooKassaPaymentResponse (
+@JsonIgnoreProperties(ignoreUnknown = true)
+public record YooKassaPaymentResponse(
         String id,
         String status,
-        boolean paid,
-        BigDecimal amount,
         Confirmation confirmation,
-        Instant createdAt,
-        String description,
-        Map<String, String> metadata
-){
-    public record Confirmation(String type, String confirmationUrl) {}
+        String description
+) {
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record Confirmation(
+            @JsonProperty("confirmation_url") String confirmationUrl
+    ) {}
 }
