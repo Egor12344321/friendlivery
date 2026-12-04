@@ -2,6 +2,7 @@ package com.globallogix.service;
 
 import com.globallogix.dto.YooKassaPaymentRequest;
 import com.globallogix.dto.YooKassaPaymentResponse;
+import com.globallogix.dto.YooKassaRefundResponse;
 import io.github.resilience4j.circuitbreaker.annotation.CircuitBreaker;
 import io.github.resilience4j.ratelimiter.annotation.RateLimiter;
 import org.springframework.beans.factory.annotation.Value;
@@ -33,13 +34,7 @@ public class YooKassaPaymentApi {
             String operationKey,
             YooKassaPaymentRequest request
     ) {
-        requireCredentials();
-
-        YooKassaPaymentResponse response = restClient.post()
-                .uri("/v3/payments")
-                .headers(headers -> headers.setBasicAuth(shopId, secretKey))
-                .header("Idempotence-Key", operationKey)
-                .contentType(MediaType.APPLICATION_JSON)
+        YooKassaPaymentResponse response = post("/v3/payments", operationKey)
                 .body(request)
                 .retrieve()
                 .body(YooKassaPaymentResponse.class);
@@ -54,9 +49,7 @@ public class YooKassaPaymentApi {
     @CircuitBreaker(name = "yookassa")
     @RateLimiter(name = "yookassa")
     public YooKassaPaymentResponse getPayment(String paymentId) {
-        if (paymentId == null || paymentId.isBlank()) {
-            throw new IllegalArgumentException("YooKassa payment ID is required");
-        }
+        requirePaymentId(paymentId);
         requireCredentials();
 
         YooKassaPaymentResponse response = restClient.get()
@@ -73,17 +66,54 @@ public class YooKassaPaymentApi {
     public YooKassaPaymentResponse capturePayment(
             String operationKey, String paymentId, YooKassaPaymentRequest.Amount amount
     ) {
-        requireCredentials();
-        YooKassaPaymentResponse response = restClient.post()
-                .uri("/v3/payments/{paymentId}/capture", paymentId)
-                .headers(headers -> headers.setBasicAuth(shopId, secretKey))
-                .header("Idempotence-Key", operationKey)
-                .contentType(MediaType.APPLICATION_JSON)
+        YooKassaPaymentResponse response = post("/v3/payments/{paymentId}/capture", operationKey, paymentId)
                 .body(Map.of("amount", amount))
                 .retrieve()
                 .body(YooKassaPaymentResponse.class);
 
         return requirePaymentStatus(response);
+    }
+
+    @CircuitBreaker(name = "yookassa")
+    @RateLimiter(name = "yookassa-cancel-refund")
+    public YooKassaPaymentResponse cancelPayment(String operationKey, String paymentId) {
+        requirePaymentId(paymentId);
+        YooKassaPaymentResponse response = post("/v3/payments/{paymentId}/cancel", operationKey, paymentId)
+                .body(Map.of())
+                .retrieve()
+                .body(YooKassaPaymentResponse.class);
+        return requirePaymentStatus(response);
+    }
+
+    @CircuitBreaker(name = "yookassa")
+    @RateLimiter(name = "yookassa-cancel-refund")
+    public YooKassaRefundResponse createRefund(
+            String operationKey, String paymentId, YooKassaPaymentRequest.Amount amount
+    ) {
+        requirePaymentId(paymentId);
+        YooKassaRefundResponse response = post("/v3/refunds", operationKey)
+                .body(Map.of("payment_id", paymentId, "amount", amount))
+                .retrieve()
+                .body(YooKassaRefundResponse.class);
+        if (response == null || response.status() == null || response.status().isBlank()) {
+            throw new IllegalStateException("YooKassa did not return a refund status");
+        }
+        return response;
+    }
+
+    private RestClient.RequestBodySpec post(String path, String operationKey, Object... uriVariables) {
+        requireCredentials();
+        return restClient.post()
+                .uri(path, uriVariables)
+                .headers(headers -> headers.setBasicAuth(shopId, secretKey))
+                .header("Idempotence-Key", operationKey)
+                .contentType(MediaType.APPLICATION_JSON);
+    }
+
+    private void requirePaymentId(String paymentId) {
+        if (paymentId == null || paymentId.isBlank()) {
+            throw new IllegalArgumentException("YooKassa payment ID is required");
+        }
     }
 
     private YooKassaPaymentResponse requirePaymentStatus(YooKassaPaymentResponse response) {

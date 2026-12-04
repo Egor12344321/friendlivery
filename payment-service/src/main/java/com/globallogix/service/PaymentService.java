@@ -168,17 +168,40 @@ public class PaymentService implements PaymentOperations {
     }
 
     private PaymentStatus cancelOrRefundPayment(Long deliveryId, BigDecimal amount) {
-        Payment payment = findPaymentWithLock(deliveryId);
+        paymentRepository.lockByDeliveryId(deliveryId);
+        var payment = paymentRepository.findByDeliveryId(deliveryId).orElse(null);
+        if (payment == null) {
+            log.info("Delivery canceled before payment creation: deliveryId={}", deliveryId);
+            return null;
+        }
         if (payment.getStatus() == PaymentStatus.PENDING) {
-            paymentProvider.cancelPayment("payment:cancel:" + deliveryId, payment.getExternalId());
+            String externalStatus = paymentProvider.getPaymentStatus(payment.getExternalId());
+            log.info("YooKassa status before cancellation: deliveryId={}, status={}", deliveryId, externalStatus);
+            switch (externalStatus) {
+                case "waiting_for_capture" ->
+                        paymentProvider.cancelPayment("payment:cancel:" + deliveryId, payment.getExternalId());
+                case "canceled" -> {
+                    // The hold already ended at YooKassa.
+                }
+                case "succeeded" -> {
+                    return refundCapturedPayment(payment, amount);
+                }
+                default -> throw new IllegalStateException("YooKassa payment cannot be canceled yet: " + externalStatus);
+            }
             payment.setStatus(PaymentStatus.CANCELLED);
             return PaymentStatus.CANCELLED;
         }
         if (payment.getStatus() == PaymentStatus.CAPTURED) {
-            paymentProvider.refundPayment("payment:refund:" + deliveryId, payment.getExternalId(), amount);
-            payment.setStatus(PaymentStatus.REFUNDED);
-            return PaymentStatus.REFUNDED;
+            return refundCapturedPayment(payment, amount);
         }
         return null;
+    }
+
+    private PaymentStatus refundCapturedPayment(Payment payment, BigDecimal amount) {
+        requireMatchingAmount(payment, amount);
+        paymentProvider.refundPayment("payment:refund:" + payment.getDeliveryId(),
+                payment.getExternalId(), payment.getAmount());
+        payment.setStatus(PaymentStatus.REFUNDED);
+        return PaymentStatus.REFUNDED;
     }
 }

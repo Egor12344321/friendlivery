@@ -86,21 +86,40 @@ public class YokassaClient implements PaymentProvider {
     }
 
     private void requireMatchingPayment(YooKassaPaymentResponse payment, String paymentId, BigDecimal amount) {
-        var returnedAmount = payment.amount();
-        if (!paymentId.equals(payment.id()) || returnedAmount == null || returnedAmount.value() == null
-                || !CURRENCY.equals(returnedAmount.currency()) || amount.compareTo(returnedAmount.value()) != 0) {
+        if (!paymentId.equals(payment.id()) || !matchesAmount(payment.amount(), amount)) {
             throw new IllegalStateException("YooKassa returned a different payment ID, amount or currency");
         }
     }
 
+    private boolean matchesAmount(YooKassaPaymentResponse.Amount returned, BigDecimal expected) {
+        return returned != null && returned.value() != null
+                && CURRENCY.equals(returned.currency()) && expected.compareTo(returned.value()) == 0;
+    }
+
     @Override
     public void cancelPayment(String operationKey, String paymentId) {
-        throw new UnsupportedOperationException("YooKassa cancellation is not implemented");
+        var payment = paymentApi.cancelPayment(operationKey, paymentId);
+        log.info("YooKassa cancellation response: operationKey={}, status={}", operationKey, payment.status());
+        if (!paymentId.equals(payment.id()) || !"canceled".equals(payment.status())) {
+            throw new IllegalStateException("YooKassa did not confirm cancellation of the requested payment");
+        }
     }
 
     @Override
     public void refundPayment(String operationKey, String paymentId, BigDecimal amount) {
-        throw new UnsupportedOperationException("YooKassa refund is not implemented");
+        var requested = new YooKassaPaymentRequest.Amount(amount.setScale(2, RoundingMode.UNNECESSARY), CURRENCY);
+        var refund = paymentApi.createRefund(operationKey, paymentId, requested);
+        if (refund.id() == null || refund.id().isBlank() || !paymentId.equals(refund.paymentId())
+                || !matchesAmount(refund.amount(), amount)) {
+            throw new IllegalStateException("YooKassa returned a refund for a different payment, amount or currency");
+        }
+        log.info("YooKassa refund response: operationKey={}, status={}", operationKey, refund.status());
+        if ("canceled".equals(refund.status())) {
+            throw new IllegalArgumentException("YooKassa canceled the refund");
+        }
+        if (!"succeeded".equals(refund.status())) {
+            throw new IllegalStateException("YooKassa did not confirm refund: " + refund.status());
+        }
     }
 
     @Override
