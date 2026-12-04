@@ -2,6 +2,7 @@ package com.globallogix.delivery.service;
 
 
 import com.globallogix.delivery.annotations.GeoAudit;
+import com.globallogix.delivery.client.PaymentHoldClient;
 import com.globallogix.delivery.dto.response.DeliveryResponse;
 import com.globallogix.delivery.entity.Delivery;
 import com.globallogix.delivery.entity.DeliveryStatus;
@@ -23,6 +24,7 @@ import java.time.LocalDateTime;
 public class DeliveryAssignmentService implements DeliveryLifecycle {
     private final DeliveryRepository deliveryRepository;
     private final EventPublisher eventPublisher;
+    private final PaymentHoldClient paymentHoldClient;
 
 
     @Transactional
@@ -77,6 +79,7 @@ public class DeliveryAssignmentService implements DeliveryLifecycle {
         delivery.setSenderAcceptedAt(LocalDateTime.now());
 
         eventPublisher.enqueueHandoverConfirmed(delivery);
+        log.info("Handover confirmed by sender, payment requested: deliveryId={}", deliveryId);
         return DeliveryMapper.mapToDeliveryResponse(deliveryRepository.save(delivery));
     }
 
@@ -85,14 +88,20 @@ public class DeliveryAssignmentService implements DeliveryLifecycle {
     @GeoAudit
     @Override
     public DeliveryResponse confirmDeliveryByCourier(Long deliveryId, Long courierId) {
-        log.debug("SERVICE: confirmDeliveryByCourier started");
+        log.debug("Courier pickup requested: deliveryId={}, courierId={}", deliveryId, courierId);
         Delivery delivery = findForUpdate(deliveryId);
         if (courierId == null || !courierId.equals(delivery.getCourierId())) {
             throw new DeliveryAccessDeniedException();
         }
         requireStatus(delivery, DeliveryStatus.PICKUP_PENDING);
+        if (!paymentHoldClient.hasActiveHold(deliveryId)) {
+            log.info("Courier pickup blocked by inactive payment hold: deliveryId={}", deliveryId);
+            throw new DeliveryNotAvailableException("An active payment authorization is required before pickup");
+        }
         delivery.setCourierAcceptedAt(LocalDateTime.now());
         delivery.setStatus(DeliveryStatus.IN_PROGRESS);
+        log.info("Courier accepted delivery with an active payment hold: deliveryId={}, courierId={}",
+                deliveryId, courierId);
         return DeliveryMapper.mapToDeliveryResponse(deliveryRepository.save(delivery));
     }
 

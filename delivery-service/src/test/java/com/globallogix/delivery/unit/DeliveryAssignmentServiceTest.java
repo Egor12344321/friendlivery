@@ -1,5 +1,6 @@
 package com.globallogix.delivery.unit;
 
+import com.globallogix.delivery.client.PaymentHoldClient;
 import com.globallogix.delivery.dto.response.DeliveryResponse;
 import com.globallogix.delivery.entity.Delivery;
 import com.globallogix.delivery.entity.DeliveryStatus;
@@ -30,6 +31,9 @@ class DeliveryAssignmentServiceTest {
 
     @Mock
     private EventPublisher eventPublisher;
+
+    @Mock
+    private PaymentHoldClient paymentHoldClient;
 
     @InjectMocks
     private DeliveryAssignmentService deliveryAssignmentService;
@@ -191,6 +195,7 @@ class DeliveryAssignmentServiceTest {
         Delivery updatedDelivery = createTestDelivery(deliveryId, DeliveryStatus.IN_PROGRESS, 123L, courierId);
 
         when(deliveryRepository.findByIdForUpdate(deliveryId)).thenReturn(Optional.of(delivery));
+        when(paymentHoldClient.hasActiveHold(deliveryId)).thenReturn(true);
         when(deliveryRepository.save(any(Delivery.class))).thenReturn(updatedDelivery);
 
         DeliveryResponse result = deliveryAssignmentService.confirmDeliveryByCourier(deliveryId, courierId);
@@ -199,6 +204,19 @@ class DeliveryAssignmentServiceTest {
         assertEquals(DeliveryStatus.IN_PROGRESS, result.status());
         verify(deliveryRepository).findByIdForUpdate(deliveryId);
         verify(deliveryRepository).save(any(Delivery.class));
+    }
+
+    @Test
+    void courierCannotStartDeliveryWithoutAnActivePaymentHold() {
+        var delivery = createTestDelivery(1L, DeliveryStatus.PICKUP_PENDING, 123L, 555L);
+        when(deliveryRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(delivery));
+
+        assertThrows(DeliveryNotAvailableException.class,
+                () -> deliveryAssignmentService.confirmDeliveryByCourier(1L, 555L));
+
+        assertEquals(DeliveryStatus.PICKUP_PENDING, delivery.getStatus());
+        assertNull(delivery.getCourierAcceptedAt());
+        verify(deliveryRepository, never()).save(any());
     }
 
     @Test

@@ -212,7 +212,7 @@ services:
     build: ./payment-service
     container_name: payment-service
     ports:
-      - "8085:8080"
+      - "127.0.0.1:8085:8080"
     environment:
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres-db:5432/globallogix
       SPRING_DATASOURCE_USERNAME: postgres

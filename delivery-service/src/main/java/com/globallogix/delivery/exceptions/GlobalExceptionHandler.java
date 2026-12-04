@@ -5,6 +5,7 @@ import com.globallogix.delivery.dto.response.ErrorResponseDto;
 import com.globallogix.delivery.exceptions.custom_exceptions.DeliveryAccessDeniedException;
 import com.globallogix.delivery.exceptions.custom_exceptions.DeliveryNotAvailableException;
 import com.globallogix.delivery.exceptions.custom_exceptions.DeliveryNotFoundException;
+import com.globallogix.delivery.exceptions.custom_exceptions.PaymentHoldUnavailableException;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -18,6 +19,11 @@ import java.time.LocalDateTime;
 @Slf4j
 public class GlobalExceptionHandler {
 
+    @ExceptionHandler(PaymentHoldUnavailableException.class)
+    public ResponseEntity<ErrorResponseDto> handlePaymentHoldUnavailable(PaymentHoldUnavailableException error) {
+        var response = new ErrorResponseDto("Payment verification unavailable", error.getMessage(), LocalDateTime.now());
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(response);
+    }
 
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ErrorResponseDto> handleGenericException(

@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 
 @JsonIgnoreProperties(ignoreUnknown = true)
 public record YooKassaPaymentResponse(
@@ -11,7 +12,8 @@ public record YooKassaPaymentResponse(
         String status,
         Confirmation confirmation,
         String description,
-        Amount amount
+        Amount amount,
+        @JsonProperty("expires_at") Instant expiresAt
 ) {
     @JsonIgnoreProperties(ignoreUnknown = true)
     public record Amount(BigDecimal value, String currency) {}

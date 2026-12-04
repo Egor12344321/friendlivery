@@ -122,7 +122,7 @@ class PaymentCreationTest {
         when(paymentApi.createPayment("payment:create:42", request)).thenReturn(
                 new YooKassaPaymentResponse("external-42", "pending",
                         new YooKassaPaymentResponse.Confirmation("https://example.test/confirm"), "Payment",
-                        new YooKassaPaymentResponse.Amount(amount, "RUB")));
+                        new YooKassaPaymentResponse.Amount(amount, "RUB"), null));
 
         assertEquals(new PaymentProvider.Confirmation("external-42", "https://example.test/confirm", "Payment"),
                 client.createPayment("payment:create:42", BigDecimal.TEN, "Payment", metadata));

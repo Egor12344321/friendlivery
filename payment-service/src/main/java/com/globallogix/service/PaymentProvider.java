@@ -9,6 +9,8 @@ public interface PaymentProvider {
 
     String getPaymentStatus(String paymentId);
 
+    boolean hasActiveHold(String paymentId, BigDecimal amount);
+
     void capturePayment(String operationKey, String paymentId, BigDecimal amount);
 
     void cancelPayment(String operationKey, String paymentId);

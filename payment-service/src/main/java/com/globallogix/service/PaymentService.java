@@ -47,6 +47,19 @@ public class PaymentService implements PaymentOperations {
     }
 
     @Override
+    public boolean hasActiveHold(Long deliveryId) {
+        var payment = paymentRepository.findByDeliveryId(deliveryId).orElse(null);
+        if (payment == null || payment.getStatus() != PaymentStatus.PENDING
+                || payment.getExternalId() == null || payment.getExternalId().isBlank()) {
+            log.info("Pickup hold unavailable in local payment record: deliveryId={}", deliveryId);
+            return false;
+        }
+        boolean active = paymentProvider.hasActiveHold(payment.getExternalId(), payment.getAmount());
+        log.info("Pickup hold verified: deliveryId={}, active={}", deliveryId, active);
+        return active;
+    }
+
+    @Override
     public void captureFunds(Long deliveryId, Long courierId, BigDecimal amount) {
         if (courierId == null) {
             throw new IllegalArgumentException("Courier is required for delivery: " + deliveryId);

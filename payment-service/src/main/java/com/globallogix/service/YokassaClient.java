@@ -2,14 +2,17 @@ package com.globallogix.service;
 
 import com.globallogix.dto.YooKassaPaymentRequest;
 import com.globallogix.dto.YooKassaPaymentResponse;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.Instant;
 import java.util.Map;
 
 @Component
+@Slf4j
 public class YokassaClient implements PaymentProvider {
     private static final String CURRENCY = "RUB";
 
@@ -48,6 +51,18 @@ public class YokassaClient implements PaymentProvider {
     @Override
     public String getPaymentStatus(String paymentId) {
         return paymentApi.getPayment(paymentId).status();
+    }
+
+    @Override
+    public boolean hasActiveHold(String paymentId, BigDecimal amount) {
+        var payment = paymentApi.getPayment(paymentId);
+        log.debug("YooKassa hold checked: status={}, expiresAt={}", payment.status(), payment.expiresAt());
+        if (!"waiting_for_capture".equals(payment.status()) || payment.expiresAt() == null
+                || !payment.expiresAt().isAfter(Instant.now())) {
+            return false;
+        }
+        requireMatchingPayment(payment, paymentId, amount);
+        return true;
     }
 
     @Override

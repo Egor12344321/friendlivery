@@ -3,6 +3,7 @@ package com.globallogix.delivery.integration;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.globallogix.delivery.aop.GeoAspect;
 import com.globallogix.delivery.client.IpLocationLookup;
+import com.globallogix.delivery.client.PaymentHoldClient;
 import com.globallogix.delivery.config.GeoAuditConfig;
 import com.globallogix.delivery.config.ObjectMapperConfiguration;
 import com.globallogix.delivery.dto.response.DeliveryResponse;
@@ -83,6 +84,7 @@ class DeliveryLifecycleTest {
     @Autowired private DeliveryUpdates deliveryUpdates;
 
     @MockitoBean private IpLocationLookup ipApiClient;
+    @MockitoBean private PaymentHoldClient paymentHoldClient;
 
     @DynamicPropertySource
     static void configureDialect(DynamicPropertyRegistry properties) {
