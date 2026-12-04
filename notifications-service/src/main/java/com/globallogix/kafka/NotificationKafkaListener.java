@@ -125,20 +125,17 @@ public class NotificationKafkaListener {
 
     @KafkaListener(topics = "payment-notification",
             containerFactory = "paymentKafkaListenerContainerFactory")
-    public void sendPaymentUrlToSender(ConsumerRecord<String, PaymentEventDto> record){
-        log.info("DEBUG - Topic: {}, Value type: {}",
-                record.topic(), record.value().getClass());
-
+    public void sendPaymentUrlToSender(ConsumerRecord<String, PaymentEventDto> record) {
         PaymentEventDto event = record.value();
+        log.info("Processing payment email: deliveryId={}", event.getDeliveryId());
         try {
-            log.info("Sending confirmation url to sender: {}", event.getUserId());
-
-            String senderEmail = emailCacheService.getEmail(record.value().getUserId());
-            emailService.sendPaymentUrl(event.getDeliveryId(), senderEmail);
-
-
-        } catch (Exception e) {
-            log.error("Error processing courier notification: {}", event, e);
+            String senderEmail = emailCacheService.getEmail(event.getUserId());
+            emailService.sendPaymentUrl(event.getDeliveryId(), senderEmail, event.getConfirmationUrl());
+            log.info("Payment email sent: deliveryId={}", event.getDeliveryId());
+        } catch (RuntimeException e) {
+            log.warn("Payment email failed: deliveryId={}, errorType={}",
+                    event.getDeliveryId(), e.getClass().getSimpleName());
+            throw e;
         }
     }
 

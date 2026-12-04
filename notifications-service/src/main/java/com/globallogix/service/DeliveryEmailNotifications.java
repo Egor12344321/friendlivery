@@ -20,5 +20,5 @@ public interface DeliveryEmailNotifications {
 
     void sendDeliveryCancelledToCourier(Long deliveryId, String email);
 
-    void sendPaymentUrl(Long deliveryId, String senderEmail);
+    void sendPaymentUrl(Long deliveryId, String senderEmail, String confirmationUrl);
 }

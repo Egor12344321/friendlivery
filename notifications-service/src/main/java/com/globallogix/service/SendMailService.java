@@ -22,18 +22,11 @@ public class SendMailService implements MailDelivery {
 //    @Async("emailTaskExecutor")
     @Override
     public void sendSimpleMail(String email, String subject, String text) {
-        try{
-            log.info("Адрес отправителя: {}", from);
-            SimpleMailMessage message = new SimpleMailMessage();
-            message.setTo(email);
-            message.setSubject(subject);
-            message.setText(text);
-            message.setFrom(from);
-
-            javaMailSender.send(message);
-            log.info("Mail sent successfully");
-        } catch (Exception e){
-            log.info("Sending mail failed");
-        }
+        SimpleMailMessage message = new SimpleMailMessage();
+        message.setTo(email);
+        message.setSubject(subject);
+        message.setText(text);
+        message.setFrom(from);
+        javaMailSender.send(message);
     }
 }

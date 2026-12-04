@@ -91,8 +91,12 @@ public class EmailService implements DeliveryEmailNotifications {
     }
 
     @Override
-    public void sendPaymentUrl(Long deliveryId, String senderEmail) {
-        String subject = "Payment for delivery: " + deliveryId;
-        log.info("NOTIFICATION8: To: {}, Subject: {}", senderEmail, subject);
+    public void sendPaymentUrl(Long deliveryId, String senderEmail, String confirmationUrl) {
+        String subject = "Оплата доставки №" + deliveryId;
+        String text = """
+                Подтвердите оплату доставки №%s в ЮKassa:
+                %s
+                """.formatted(deliveryId, confirmationUrl);
+        sendMailService.sendSimpleMail(senderEmail, subject, text);
     }
 }
