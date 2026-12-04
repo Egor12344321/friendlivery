@@ -9,6 +9,8 @@ import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 
+import java.util.Map;
+
 @Component
 public class YooKassaPaymentApi {
     private final RestClient restClient;
@@ -51,7 +53,7 @@ public class YooKassaPaymentApi {
 
     @CircuitBreaker(name = "yookassa")
     @RateLimiter(name = "yookassa")
-    public String getPaymentStatus(String paymentId) {
+    public YooKassaPaymentResponse getPayment(String paymentId) {
         if (paymentId == null || paymentId.isBlank()) {
             throw new IllegalArgumentException("YooKassa payment ID is required");
         }
@@ -63,10 +65,32 @@ public class YooKassaPaymentApi {
                 .retrieve()
                 .body(YooKassaPaymentResponse.class);
 
+        return requirePaymentStatus(response);
+    }
+
+    @CircuitBreaker(name = "yookassa")
+    @RateLimiter(name = "yookassa-capture")
+    public YooKassaPaymentResponse capturePayment(
+            String operationKey, String paymentId, YooKassaPaymentRequest.Amount amount
+    ) {
+        requireCredentials();
+        YooKassaPaymentResponse response = restClient.post()
+                .uri("/v3/payments/{paymentId}/capture", paymentId)
+                .headers(headers -> headers.setBasicAuth(shopId, secretKey))
+                .header("Idempotence-Key", operationKey)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(Map.of("amount", amount))
+                .retrieve()
+                .body(YooKassaPaymentResponse.class);
+
+        return requirePaymentStatus(response);
+    }
+
+    private YooKassaPaymentResponse requirePaymentStatus(YooKassaPaymentResponse response) {
         if (response == null || response.status() == null || response.status().isBlank()) {
             throw new IllegalStateException("YooKassa did not return a payment status");
         }
-        return response.status();
+        return response;
     }
 
     private void requireCredentials() {

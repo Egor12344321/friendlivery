@@ -1,6 +1,7 @@
 package com.globallogix.service;
 
 import com.globallogix.dto.YooKassaPaymentRequest;
+import com.globallogix.dto.YooKassaPaymentResponse;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
@@ -10,6 +11,8 @@ import java.util.Map;
 
 @Component
 public class YokassaClient implements PaymentProvider {
+    private static final String CURRENCY = "RUB";
+
     private final YooKassaPaymentApi paymentApi;
     private final String returnUrl;
 
@@ -25,7 +28,7 @@ public class YokassaClient implements PaymentProvider {
     public Confirmation createPayment(String operationKey, BigDecimal amount, String description,
                                       Map<String, String> metadata) {
         var request = new YooKassaPaymentRequest(
-                new YooKassaPaymentRequest.Amount(amount.setScale(2, RoundingMode.UNNECESSARY), "RUB"),
+                new YooKassaPaymentRequest.Amount(amount.setScale(2, RoundingMode.UNNECESSARY), CURRENCY),
                 false,
                 new YooKassaPaymentRequest.Confirmation("redirect", returnUrl),
                 description,
@@ -44,12 +47,35 @@ public class YokassaClient implements PaymentProvider {
 
     @Override
     public String getPaymentStatus(String paymentId) {
-        return paymentApi.getPaymentStatus(paymentId);
+        return paymentApi.getPayment(paymentId).status();
     }
 
     @Override
     public void capturePayment(String operationKey, String paymentId, BigDecimal amount) {
-        throw new UnsupportedOperationException("YooKassa capture is not implemented");
+        var payment = paymentApi.getPayment(paymentId);
+        switch (payment.status()) {
+            case "succeeded" -> requireMatchingPayment(payment, paymentId, amount);
+            case "waiting_for_capture" -> {
+                requireMatchingPayment(payment, paymentId, amount);
+                var captureAmount = new YooKassaPaymentRequest.Amount(
+                        amount.setScale(2, RoundingMode.UNNECESSARY), CURRENCY);
+                var captured = paymentApi.capturePayment(operationKey, paymentId, captureAmount);
+                if (!"succeeded".equals(captured.status())) {
+                    throw new IllegalStateException("YooKassa did not confirm capture: " + captured.status());
+                }
+                requireMatchingPayment(captured, paymentId, amount);
+            }
+            case "canceled" -> throw new IllegalArgumentException("YooKassa payment was canceled");
+            default -> throw new IllegalStateException("YooKassa payment is not ready for capture: " + payment.status());
+        }
+    }
+
+    private void requireMatchingPayment(YooKassaPaymentResponse payment, String paymentId, BigDecimal amount) {
+        var returnedAmount = payment.amount();
+        if (!paymentId.equals(payment.id()) || returnedAmount == null || returnedAmount.value() == null
+                || !CURRENCY.equals(returnedAmount.currency()) || amount.compareTo(returnedAmount.value()) != 0) {
+            throw new IllegalStateException("YooKassa returned a different payment ID, amount or currency");
+        }
     }
 
     @Override
