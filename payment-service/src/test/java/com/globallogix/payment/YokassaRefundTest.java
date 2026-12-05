@@ -4,6 +4,7 @@ import com.globallogix.entity.Payment;
 import com.globallogix.entity.PaymentStatus;
 import com.globallogix.repository.PaymentNotificationOutboxRepository;
 import com.globallogix.repository.PaymentRepository;
+import com.globallogix.service.PaymentRefundWorker;
 import com.globallogix.service.PaymentService;
 import com.globallogix.service.YokassaClient;
 import com.globallogix.service.YooKassaPaymentApi;
@@ -12,15 +13,21 @@ import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.client.MockRestServiceServer;
+import org.springframework.test.web.client.ResponseActions;
+import org.springframework.test.web.client.ResponseCreator;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.SimpleTransactionStatus;
 import org.springframework.web.client.RestClient;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.any;
 import static org.mockito.Mockito.mock;
@@ -30,12 +37,14 @@ import static org.springframework.test.web.client.match.MockRestRequestMatchers.
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withServerError;
 
 class YokassaRefundTest {
     private static final String PAYMENT_URL = "https://api.yookassa.ru/v3/payments/external-42";
     private final PaymentRepository repository = mock(PaymentRepository.class);
     private MockRestServiceServer server;
     private PaymentService service;
+    private PaymentRefundWorker refundWorker;
 
     @BeforeEach
     void setUp() {
@@ -46,6 +55,7 @@ class YokassaRefundTest {
         var transactionManager = mock(PlatformTransactionManager.class);
         when(transactionManager.getTransaction(any())).thenAnswer(invocation -> new SimpleTransactionStatus());
         service = new PaymentService(client, repository, mock(PaymentNotificationOutboxRepository.class), transactionManager);
+        refundWorker = new PaymentRefundWorker(repository, client, 30);
     }
 
     @Test
@@ -101,17 +111,54 @@ class YokassaRefundTest {
     }
 
     @Test
-    void retriesPendingRefundWithTheSameKeyAndWaitsForSuccess() {
+    void storesThePendingRefundAndChecksItWithoutAnotherPost() {
         var payment = localPayment(PaymentStatus.CAPTURED);
         expectRefund("pending");
-        expectRefund("succeeded");
+        expectRefundLookup().andRespond(refundResponse("succeeded"));
+        when(repository.findNextPendingRefund(any())).thenReturn(Optional.of(payment));
 
-        assertThrows(IllegalStateException.class, () -> service.refundFunds(42L, BigDecimal.TEN));
-        assertEquals(PaymentStatus.CAPTURED, payment.getStatus());
         service.refundFunds(42L, BigDecimal.TEN);
+        assertEquals(PaymentStatus.REFUND_PENDING, payment.getStatus());
+        assertEquals("refund-42", payment.getExternalRefundId());
+        assertNotNull(payment.getNextRefundCheckAt());
+
         service.refundFunds(42L, BigDecimal.TEN);
+        refundWorker.checkNext();
 
         assertEquals(PaymentStatus.REFUNDED, payment.getStatus());
+        assertNull(payment.getNextRefundCheckAt());
+        server.verify();
+    }
+
+    @Test
+    void stopsCheckingRefundsCanceledByYooKassa() {
+        var payment = localPayment(PaymentStatus.CAPTURED);
+        expectRefund("pending");
+        expectRefundLookup().andRespond(refundResponse("canceled"));
+        when(repository.findNextPendingRefund(any())).thenReturn(Optional.of(payment));
+
+        service.refundFunds(42L, BigDecimal.TEN);
+        refundWorker.checkNext();
+        service.refundFunds(42L, BigDecimal.TEN);
+
+        assertEquals(PaymentStatus.REFUND_FAILED, payment.getStatus());
+        assertNull(payment.getNextRefundCheckAt());
+        server.verify();
+    }
+
+    @Test
+    void reschedulesTheCheckAfterATemporaryFailure() {
+        var payment = localPayment(PaymentStatus.CAPTURED);
+        expectRefund("pending");
+        expectRefundLookup().andRespond(withServerError());
+        when(repository.findNextPendingRefund(any())).thenReturn(Optional.of(payment));
+
+        service.refundFunds(42L, BigDecimal.TEN);
+        Instant before = Instant.now();
+        refundWorker.checkNext();
+
+        assertEquals(PaymentStatus.REFUND_PENDING, payment.getStatus());
+        assertFalse(payment.getNextRefundCheckAt().isBefore(before.plusSeconds(30)));
         server.verify();
     }
 
@@ -151,9 +198,19 @@ class YokassaRefundTest {
                 .andExpect(content().json("""
                         {"payment_id":"external-42","amount":{"value":"10.00","currency":"RUB"}}
                         """))
-                .andRespond(withSuccess("""
-                        {"id":"refund-42","payment_id":"external-42","status":"%s",
-                         "amount":{"value":"10.00","currency":"RUB"}}
-                        """.formatted(status), MediaType.APPLICATION_JSON));
+                .andRespond(refundResponse(status));
+    }
+
+    private ResponseActions expectRefundLookup() {
+        return server.expect(requestTo("https://api.yookassa.ru/v3/refunds/refund-42"))
+                .andExpect(method(HttpMethod.GET))
+                .andExpect(header("Authorization", "Basic c2hvcDpzZWNyZXQ="));
+    }
+
+    private static ResponseCreator refundResponse(String status) {
+        return withSuccess("""
+                {"id":"refund-42","payment_id":"external-42","status":"%s",
+                 "amount":{"value":"10.00","currency":"RUB"}}
+                """.formatted(status), MediaType.APPLICATION_JSON);
     }
 }

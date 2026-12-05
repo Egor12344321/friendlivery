@@ -9,6 +9,7 @@ import com.globallogix.service.PaymentNotificationPublisher;
 import com.globallogix.service.PaymentNotificationOutboxWorker;
 import com.globallogix.service.PaymentOperations;
 import com.globallogix.service.PaymentProvider;
+import com.globallogix.service.PaymentRefundWorker;
 import com.globallogix.service.PaymentService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
@@ -45,10 +46,11 @@ import static org.mockito.Mockito.when;
 @EnabledIfSystemProperty(named = "payment.test.jdbc-url", matches = "jdbc:postgresql:.*")
 @DataJpaTest(properties = {
         "spring.datasource.url=${payment.test.jdbc-url}",
-        "payment.outbox.poll-interval-ms=3600000"
+        "payment.outbox.poll-interval-ms=3600000",
+        "payment.refund.poll-interval-ms=3600000"
 })
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
-@Import({PaymentService.class, PaymentNotificationOutboxWorker.class})
+@Import({PaymentService.class, PaymentNotificationOutboxWorker.class, PaymentRefundWorker.class})
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 class ConcurrentPaymentCreationTest {
 
@@ -63,6 +65,9 @@ class ConcurrentPaymentCreationTest {
 
     @Autowired
     private PaymentNotificationOutboxWorker outboxWorker;
+
+    @Autowired
+    private PaymentRefundWorker refundWorker;
 
     @MockitoBean
     private PaymentProvider provider;
@@ -155,8 +160,9 @@ class ConcurrentPaymentCreationTest {
         var payment = payments.save(Payment.builder().deliveryId(deliveryId).senderId(7L)
                 .amount(amount).status(PaymentStatus.CAPTURED).externalId("external-42").build());
         String operationKey = "payment:refund:" + deliveryId;
-        doThrow(new IllegalStateException("Temporary refund error")).doNothing()
-                .when(provider).refundPayment(operationKey, "external-42", amount);
+        when(provider.refundPayment(operationKey, "external-42", amount))
+                .thenThrow(new IllegalStateException("Temporary refund error"))
+                .thenReturn(new PaymentProvider.Refund("refund-42", PaymentStatus.REFUNDED));
 
         try {
             assertThrows(IllegalStateException.class, () -> service.refundFunds(deliveryId, amount));
@@ -167,6 +173,33 @@ class ConcurrentPaymentCreationTest {
 
             assertEquals(PaymentStatus.REFUNDED, payments.findById(payment.getId()).orElseThrow().getStatus());
             verify(provider, times(2)).refundPayment(operationKey, "external-42", amount);
+        } finally {
+            payments.deleteById(payment.getId());
+        }
+    }
+
+    @Test
+    void persistsPendingRefundAndReconcilesItFromTheDatabase() {
+        long deliveryId = ThreadLocalRandom.current().nextLong(1, Long.MAX_VALUE);
+        var amount = new BigDecimal("350.00");
+        var payment = payments.save(Payment.builder().deliveryId(deliveryId).senderId(7L)
+                .amount(amount).status(PaymentStatus.CAPTURED).externalId("external-42").build());
+        when(provider.refundPayment("payment:refund:" + deliveryId, "external-42", amount))
+                .thenReturn(new PaymentProvider.Refund("refund-42", PaymentStatus.REFUND_PENDING));
+        when(provider.getRefundStatus("refund-42", "external-42", amount)).thenReturn(PaymentStatus.REFUNDED);
+
+        try {
+            service.refundFunds(deliveryId, amount);
+            var pending = payments.findById(payment.getId()).orElseThrow();
+            assertEquals(PaymentStatus.REFUND_PENDING, pending.getStatus());
+            assertEquals("refund-42", pending.getExternalRefundId());
+            assertNotNull(pending.getNextRefundCheckAt());
+
+            refundWorker.checkNext();
+
+            var completed = payments.findById(payment.getId()).orElseThrow();
+            assertEquals(PaymentStatus.REFUNDED, completed.getStatus());
+            assertNull(completed.getNextRefundCheckAt());
         } finally {
             payments.deleteById(payment.getId());
         }

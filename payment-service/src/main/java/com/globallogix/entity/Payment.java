@@ -7,6 +7,7 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.UUID;
 
@@ -42,6 +43,8 @@ public class Payment {
     private boolean payoutCompleted;
 
     private String externalId;        // ID в ЮKassa
+    private String externalRefundId;
+    private Instant nextRefundCheckAt;
     private String confirmationUrl;   // Ссылка для оплаты
     private String description;       // Описание платежа
     private String failureReason;     // Причина ошибки

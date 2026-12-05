@@ -96,6 +96,22 @@ public class YooKassaPaymentApi {
                 .body(Map.of("payment_id", paymentId, "amount", amount))
                 .retrieve()
                 .body(YooKassaRefundResponse.class);
+        return requireRefundStatus(response);
+    }
+
+    @CircuitBreaker(name = "yookassa")
+    @RateLimiter(name = "yookassa-cancel-refund")
+    public YooKassaRefundResponse getRefund(String refundId) {
+        requireCredentials();
+        YooKassaRefundResponse response = restClient.get()
+                .uri("/v3/refunds/{refundId}", refundId)
+                .headers(headers -> headers.setBasicAuth(shopId, secretKey))
+                .retrieve()
+                .body(YooKassaRefundResponse.class);
+        return requireRefundStatus(response);
+    }
+
+    private YooKassaRefundResponse requireRefundStatus(YooKassaRefundResponse response) {
         if (response == null || response.status() == null || response.status().isBlank()) {
             throw new IllegalStateException("YooKassa did not return a refund status");
         }

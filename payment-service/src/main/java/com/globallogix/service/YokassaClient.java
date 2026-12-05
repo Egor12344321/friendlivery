@@ -2,6 +2,8 @@ package com.globallogix.service;
 
 import com.globallogix.dto.YooKassaPaymentRequest;
 import com.globallogix.dto.YooKassaPaymentResponse;
+import com.globallogix.dto.YooKassaRefundResponse;
+import com.globallogix.entity.PaymentStatus;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -106,20 +108,38 @@ public class YokassaClient implements PaymentProvider {
     }
 
     @Override
-    public void refundPayment(String operationKey, String paymentId, BigDecimal amount) {
+    public Refund refundPayment(String operationKey, String paymentId, BigDecimal amount) {
         var requested = new YooKassaPaymentRequest.Amount(amount.setScale(2, RoundingMode.UNNECESSARY), CURRENCY);
         var refund = paymentApi.createRefund(operationKey, paymentId, requested);
+        PaymentStatus status = refundStatus(refund, paymentId, amount);
+        log.info("YooKassa refund response: operationKey={}, refundId={}, status={}",
+                operationKey, refund.id(), status);
+        return new Refund(refund.id(), status);
+    }
+
+    @Override
+    public PaymentStatus getRefundStatus(String refundId, String paymentId, BigDecimal amount) {
+        if (refundId == null || refundId.isBlank()) {
+            throw new IllegalArgumentException("YooKassa refund ID is required");
+        }
+        var refund = paymentApi.getRefund(refundId);
+        if (!refundId.equals(refund.id())) {
+            throw new IllegalStateException("YooKassa returned a different refund ID");
+        }
+        return refundStatus(refund, paymentId, amount);
+    }
+
+    private PaymentStatus refundStatus(YooKassaRefundResponse refund, String paymentId, BigDecimal amount) {
         if (refund.id() == null || refund.id().isBlank() || !paymentId.equals(refund.paymentId())
                 || !matchesAmount(refund.amount(), amount)) {
             throw new IllegalStateException("YooKassa returned a refund for a different payment, amount or currency");
         }
-        log.info("YooKassa refund response: operationKey={}, status={}", operationKey, refund.status());
-        if ("canceled".equals(refund.status())) {
-            throw new IllegalArgumentException("YooKassa canceled the refund");
-        }
-        if (!"succeeded".equals(refund.status())) {
-            throw new IllegalStateException("YooKassa did not confirm refund: " + refund.status());
-        }
+        return switch (refund.status()) {
+            case "pending" -> PaymentStatus.REFUND_PENDING;
+            case "succeeded" -> PaymentStatus.REFUNDED;
+            case "canceled" -> PaymentStatus.REFUND_FAILED;
+            default -> throw new IllegalStateException("Unexpected YooKassa refund status: " + refund.status());
+        };
     }
 
     @Override

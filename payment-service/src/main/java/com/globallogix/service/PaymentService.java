@@ -199,9 +199,13 @@ public class PaymentService implements PaymentOperations {
 
     private PaymentStatus refundCapturedPayment(Payment payment, BigDecimal amount) {
         requireMatchingAmount(payment, amount);
-        paymentProvider.refundPayment("payment:refund:" + payment.getDeliveryId(),
+        var refund = paymentProvider.refundPayment("payment:refund:" + payment.getDeliveryId(),
                 payment.getExternalId(), payment.getAmount());
-        payment.setStatus(PaymentStatus.REFUNDED);
-        return PaymentStatus.REFUNDED;
+        payment.setExternalRefundId(refund.id());
+        payment.setStatus(refund.status());
+        if (refund.status() == PaymentStatus.REFUND_PENDING) {
+            payment.setNextRefundCheckAt(Instant.now());
+        }
+        return refund.status();
     }
 }
