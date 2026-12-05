@@ -16,6 +16,7 @@ import java.util.Map;
 @Slf4j
 @RequiredArgsConstructor
 public class EmailService implements DeliveryEmailNotifications {
+    private static final Locale RUSSIAN = Locale.forLanguageTag("ru");
 
     private final MailDelivery sendMailService;
     private final ITemplateEngine templates;
@@ -35,60 +36,62 @@ public class EmailService implements DeliveryEmailNotifications {
     }
     @Override
     public void sendDeliveryCreated(Long deliveryId, String email){
-        String subject = "New delivery created successfully";
-        String text = """
-                Congratulations! Your delivery: %s created successfully
-                """.formatted(deliveryId);
-        log.info("EMAIL-SERVICE: Sending delivery creation to: {}", email);
-        sendMailService.sendSimpleMail(email, subject, text);
+        sendDeliveryUpdate(deliveryId, email, "Заявка на доставку создана",
+                "Мы начали поиск курьера. Сообщим, когда он возьмёт доставку.");
     }
 
     @Override
     public void sendMatchedDelivery(Long deliveryId, String courierEmail) {
-        String subject = "New matched delivery " + deliveryId;
-        log.info("NOTIFICATION_matched: To: {}, Subject: {}", courierEmail, subject);
+        sendDeliveryUpdate(deliveryId, courierEmail, "Новая доставка по вашему маршруту",
+                "Откройте заявку в Friendlivery, чтобы посмотреть детали и взять доставку.");
     }
 
     @Override
-    public void sendDeliveryAssigned(Long deliveryId, String courierEmail) {
-        String subject = "Delivery Assigned " + deliveryId;
-        log.info("NOTIFICATION1: To: {}, Subject: {}", courierEmail, subject);
+    public void sendDeliveryAssignedToSender(Long deliveryId, String senderEmail) {
+        sendDeliveryUpdate(deliveryId, senderEmail, "Курьер найден",
+                "Договоритесь с курьером о встрече и подтвердите передачу в Friendlivery.");
+    }
+
+    @Override
+    public void sendDeliveryAssignedToCourier(Long deliveryId, String courierEmail) {
+        sendDeliveryUpdate(deliveryId, courierEmail, "Вы взяли доставку",
+                "Договоритесь с отправителем о встрече. При передаче посылки отсканируйте его QR-код.");
     }
 
     @Override
     public void sendHandoverConfirmedToSender(Long deliveryId, String email) {
-        String subject = "Handover Confirmed " + deliveryId;
-        log.info("NOTIFICATION2: To: {}, Subject: {}", email, subject);
+        sendDeliveryUpdate(deliveryId, email, "Подготовьте посылку к передаче",
+                "Подтвердите оплату по ссылке из отдельного письма. На встрече покажите курьеру QR-код передачи.");
     }
 
     @Override
     public void sendHandoverConfirmedToCourier(Long deliveryId, String email) {
-        String subject = "Delivery Details " + deliveryId;
-        log.info("NOTIFICATION3: To: {}, Subject: {}", email, subject);
+        sendDeliveryUpdate(deliveryId, email, "Посылка ожидает приёма",
+                "При встрече отсканируйте QR-код отправителя. Приём подтвердится после проверки резерва оплаты.");
     }
 
     @Override
     public void sendDeliveryCompletedToSender(Long deliveryId, String email) {
-        String subject = "Delivery Completed " + deliveryId;
-        log.info("NOTIFICATION4: To: {}, Subject: {}", email, subject);
+        sendDeliveryUpdate(deliveryId, email, "Посылка доставлена",
+                "Вручение посылки подтверждено. Спасибо, что воспользовались Friendlivery.");
     }
 
     @Override
     public void sendDeliveryCompletedToCourier(Long deliveryId, String email) {
-        String subject = "Payment Processed " + deliveryId;
-        log.info("NOTIFICATION5: To: {}, Subject: {}", email, subject);
+        sendDeliveryUpdate(deliveryId, email, "Доставка завершена",
+                "Отправитель подтвердил вручение посылки. Спасибо за доставку.");
     }
 
     @Override
     public void sendDeliveryCancelled(Long deliveryId, String email) {
-        String subject = "Delivery Cancelled " + deliveryId;
-        log.info("NOTIFICATION6: To: {}, Subject: {}", email, subject);
+        sendDeliveryUpdate(deliveryId, email, "Доставка отменена",
+                "Заявка закрыта. Её статус можно посмотреть в Friendlivery.");
     }
 
     @Override
     public void sendDeliveryCancelledToCourier(Long deliveryId, String email) {
-        String subject = "Delivery Cancelled " + deliveryId;
-        log.info("NOTIFICATION7: To: {}, Subject: {}", email, subject);
+        sendDeliveryUpdate(deliveryId, email, "Доставка отменена",
+                "Заявка закрыта. Встреча с отправителем по этой доставке больше не требуется.");
     }
 
     @Override
@@ -102,11 +105,23 @@ public class EmailService implements DeliveryEmailNotifications {
                 Ссылка на оплату
                 %s
                 """.formatted(deliveryId, confirmationUrl);
-        var context = new Context(Locale.forLanguageTag("ru"), Map.of(
+        var context = new Context(RUSSIAN, Map.of(
                 "deliveryId", deliveryId,
                 "confirmationUrl", confirmationUrl
         ));
         String html = templates.process("mail/payment-confirmation", context);
         sendMailService.sendHtmlMail(senderEmail, subject, plainText, html);
+    }
+
+    private void sendDeliveryUpdate(Long deliveryId, String email, String title, String message) {
+        String subject = "%s · Доставка №%s".formatted(title, deliveryId);
+        String plainText = "%s%n%n%s".formatted(subject, message);
+        var context = new Context(RUSSIAN, Map.of(
+                "deliveryId", deliveryId,
+                "title", title,
+                "message", message
+        ));
+        String html = templates.process("mail/delivery-update", context);
+        sendMailService.sendHtmlMail(email, subject, plainText, html);
     }
 }

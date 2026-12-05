@@ -6,7 +6,9 @@ public interface DeliveryEmailNotifications {
 
     void sendMatchedDelivery(Long deliveryId, String courierEmail);
 
-    void sendDeliveryAssigned(Long deliveryId, String courierEmail);
+    void sendDeliveryAssignedToSender(Long deliveryId, String senderEmail);
+
+    void sendDeliveryAssignedToCourier(Long deliveryId, String courierEmail);
 
     void sendHandoverConfirmedToSender(Long deliveryId, String email);
 
