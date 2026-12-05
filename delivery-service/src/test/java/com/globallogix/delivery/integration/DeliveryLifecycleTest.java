@@ -6,16 +6,25 @@ import com.globallogix.delivery.client.IpLocationLookup;
 import com.globallogix.delivery.client.PaymentHoldClient;
 import com.globallogix.delivery.config.GeoAuditConfig;
 import com.globallogix.delivery.config.ObjectMapperConfiguration;
+import com.globallogix.delivery.controller.DeliveryHandoverQrController;
 import com.globallogix.delivery.dto.response.DeliveryResponse;
 import com.globallogix.delivery.entity.Delivery;
 import com.globallogix.delivery.entity.DeliveryStatus;
+import com.globallogix.delivery.exceptions.GlobalExceptionHandler;
 import com.globallogix.delivery.exceptions.custom_exceptions.DeliveryNotAvailableException;
 import com.globallogix.delivery.kafka.DeliveryEventOutbox;
 import com.globallogix.delivery.kafka.events.DeliveryEventDto;
 import com.globallogix.delivery.repository.DeliveryOutboxRepository;
 import com.globallogix.delivery.repository.DeliveryRepository;
+import com.globallogix.delivery.qr.QrPngRenderer;
+import com.globallogix.delivery.security.HandoverTokens;
 import com.globallogix.delivery.service.DeliveryAssignmentService;
 import com.globallogix.delivery.service.DeliveryLifecycle;
+import com.globallogix.delivery.service.DeliveryHandoverService;
+import com.google.zxing.BinaryBitmap;
+import com.google.zxing.client.j2se.BufferedImageLuminanceSource;
+import com.google.zxing.common.HybridBinarizer;
+import com.google.zxing.qrcode.QRCodeReader;
 import org.hibernate.resource.jdbc.spi.StatementInspector;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -31,6 +40,8 @@ import org.springframework.context.annotation.EnableAspectJAutoProxy;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -41,8 +52,14 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
+import javax.imageio.ImageIO;
+import java.io.ByteArrayInputStream;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.Locale;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
@@ -55,6 +72,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @DataJpaTest(properties = {
         // Override with a disposable PostgreSQL database to exercise its locking behavior.
@@ -68,7 +89,8 @@ import static org.mockito.Mockito.when;
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @ImportAutoConfiguration(JacksonAutoConfiguration.class)
 @Import({DeliveryAssignmentService.class, DeliveryEventOutbox.class, ObjectMapperConfiguration.class,
-        GeoAspect.class, GeoAuditConfig.class, DeliveryLifecycleTest.TestConfig.class})
+        GeoAspect.class, GeoAuditConfig.class, DeliveryHandoverService.class, HandoverTokens.class,
+        DeliveryLifecycleTest.TestConfig.class})
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 class DeliveryLifecycleTest {
 
@@ -76,6 +98,7 @@ class DeliveryLifecycleTest {
     private static final long COURIER_ID = 201L;
 
     @Autowired private DeliveryLifecycle service;
+    @Autowired private DeliveryHandoverService handoverService;
     @Autowired private DeliveryRepository repository;
     @Autowired private DeliveryOutboxRepository outbox;
     @Autowired private ObjectMapper objectMapper;
@@ -99,6 +122,55 @@ class DeliveryLifecycleTest {
         RequestContextHolder.resetRequestAttributes();
         outbox.deleteAll();
         repository.deleteAll();
+    }
+
+    @Test
+    void issuesTheSenderAPngAndStoresOnlyTheLatestTokenHash() throws Exception {
+        Long deliveryId = createDelivery(DeliveryStatus.PICKUP_PENDING, COURIER_ID).getId();
+        requestHandoverQr(deliveryId, SENDER_ID).andExpect(status().isOk());
+        String oldHash = repository.findById(deliveryId).orElseThrow().getHandoverTokenHash();
+        Instant before = Instant.now();
+
+        byte[] png = requestHandoverQr(deliveryId, SENDER_ID)
+                .andExpect(status().isOk())
+                .andExpect(content().contentType("image/png"))
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andReturn().getResponse().getContentAsByteArray();
+
+        var image = ImageIO.read(new ByteArrayInputStream(png));
+        var bitmap = new BinaryBitmap(new HybridBinarizer(new BufferedImageLuminanceSource(image)));
+        String token = new QRCodeReader().decode(bitmap).getText();
+        byte[] hash = MessageDigest.getInstance("SHA-256").digest(token.getBytes(StandardCharsets.UTF_8));
+        var stored = repository.findById(deliveryId).orElseThrow();
+
+        assertThat(stored.getHandoverTokenHash()).isEqualTo(HexFormat.of().formatHex(hash)).isNotEqualTo(oldHash);
+        assertThat(stored.getHandoverTokenExpiresAt()).isBetween(before.plusSeconds(299), Instant.now().plusSeconds(301));
+        assertThat(stored.getStatus()).isEqualTo(DeliveryStatus.PICKUP_PENDING);
+    }
+
+    @Test
+    void rejectsQrIssuanceForSomeoneOtherThanTheSender() throws Exception {
+        Long deliveryId = createDelivery(DeliveryStatus.PICKUP_PENDING, COURIER_ID).getId();
+
+        requestHandoverQr(deliveryId, COURIER_ID).andExpect(status().isForbidden());
+
+        assertThat(repository.findById(deliveryId).orElseThrow().getHandoverTokenHash()).isNull();
+    }
+
+    @Test
+    void rejectsQrIssuanceBeforeTheSenderConfirmsHandover() throws Exception {
+        Long deliveryId = createDelivery(DeliveryStatus.COURIER_FOUND, COURIER_ID).getId();
+
+        requestHandoverQr(deliveryId, SENDER_ID).andExpect(status().isBadRequest());
+
+        assertThat(repository.findById(deliveryId).orElseThrow().getHandoverTokenHash()).isNull();
+    }
+
+    private ResultActions requestHandoverQr(Long deliveryId, Long userId) throws Exception {
+        return MockMvcBuilders.standaloneSetup(new DeliveryHandoverQrController(handoverService, new QrPngRenderer()))
+                .setControllerAdvice(new GlobalExceptionHandler())
+                .build()
+                .perform(post("/api/deliveries/{id}/handover-qr", deliveryId).header("X-User-Id", userId));
     }
 
     @Test

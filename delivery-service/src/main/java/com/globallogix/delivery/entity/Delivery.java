@@ -5,6 +5,7 @@ import jakarta.persistence.*;
 import lombok.*;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 
@@ -47,6 +48,10 @@ public class Delivery {
     private LocalDateTime courierAcceptedAt;
     @Column(name = "senderAcceptedAt")
     private LocalDateTime senderAcceptedAt;
+    @Column(name = "handover_token_hash", length = 64)
+    private String handoverTokenHash;
+    @Column(name = "handover_token_expires_at")
+    private Instant handoverTokenExpiresAt;
     @Column(name = "status")
     @Enumerated(EnumType.STRING)
     private DeliveryStatus status;
