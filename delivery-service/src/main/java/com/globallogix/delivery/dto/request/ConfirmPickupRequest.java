@@ -1,3 +1,5 @@
 package com.globallogix.delivery.dto.request;
 
-public record ConfirmPickupRequest(String token) {}
+import jakarta.validation.constraints.NotBlank;
+
+public record ConfirmPickupRequest(@NotBlank String token) {}

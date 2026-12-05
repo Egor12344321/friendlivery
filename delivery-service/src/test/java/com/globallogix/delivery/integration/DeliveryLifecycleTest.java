@@ -31,6 +31,8 @@ import com.google.zxing.qrcode.QRCodeReader;
 import org.hibernate.resource.jdbc.spi.StatementInspector;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.ImportAutoConfiguration;
 import org.springframework.boot.autoconfigure.jackson.JacksonAutoConfiguration;
@@ -83,6 +85,7 @@ import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @DataJpaTest(properties = {
@@ -200,7 +203,22 @@ class DeliveryLifecycleTest {
         Long deliveryId = createDelivery(DeliveryStatus.PICKUP_PENDING, COURIER_ID).getId();
 
         handoverApi().perform(post("/api/deliveries/{id}/confirm-pickup", deliveryId).header("X-User-Id", COURIER_ID))
-                .andExpect(status().isBadRequest());
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.detailedMessage").value("Request body could not be read"));
+
+        assertThat(repository.findById(deliveryId).orElseThrow().getStatus()).isEqualTo(DeliveryStatus.PICKUP_PENDING);
+        verifyNoInteractions(paymentHoldClient);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"{}", "{\"token\":null}", "{\"token\":\"\"}", "{\"token\":\"   \"}"})
+    void pickupRequestRequiresANonBlankToken(String body) throws Exception {
+        Long deliveryId = createDelivery(DeliveryStatus.PICKUP_PENDING, COURIER_ID).getId();
+
+        handoverApi().perform(post("/api/deliveries/{id}/confirm-pickup", deliveryId)
+                        .header("X-User-Id", COURIER_ID).contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.detailedMessage").value("Validation failed for token"));
 
         assertThat(repository.findById(deliveryId).orElseThrow().getStatus()).isEqualTo(DeliveryStatus.PICKUP_PENDING);
         verifyNoInteractions(paymentHoldClient);

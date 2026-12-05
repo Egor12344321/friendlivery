@@ -93,9 +93,9 @@ public class DeliveryController {
     @Tag(name = "Подтверждение передачи доставки курьером")
     public ResponseEntity<DeliveryResponse> confirmPickUp(@PathVariable Long deliveryId,
                                                           @RequestHeader("X-User-Id") Long courierId,
-                                                          @RequestBody(required = false) ConfirmPickupRequest request) {
-        String token = request == null ? null : request.token();
-        DeliveryResponse response = deliveryAssignmentService.confirmDeliveryByCourier(deliveryId, courierId, token);
+                                                          @RequestBody @Valid ConfirmPickupRequest request) {
+        DeliveryResponse response =
+                deliveryAssignmentService.confirmDeliveryByCourier(deliveryId, courierId, request.token());
         log.info("Confirmed courier pickup by QR: deliveryId={}, courierId={}", deliveryId, courierId);
         return ResponseEntity.ok(response);
     }
