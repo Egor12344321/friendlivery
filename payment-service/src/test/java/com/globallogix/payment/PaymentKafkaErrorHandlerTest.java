@@ -49,7 +49,7 @@ class PaymentKafkaErrorHandlerTest {
     void commitsByRecordWithConsumerAutoCommitDisabled() {
         var consumerFactory = configuration.consumerFactory(new ObjectMapper(), new KafkaProperties());
         var factory = configuration.kafkaListenerContainerFactory(consumerFactory,
-                configuration.paymentErrorHandler(kafkaTemplate));
+                configuration.paymentErrorHandler(kafkaTemplate, 1000, 2));
 
         assertThat(consumerFactory.getConfigurationProperties())
                 .containsEntry(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, false);
@@ -58,7 +58,7 @@ class PaymentKafkaErrorHandlerTest {
 
     @Test
     void retriesTwiceThenPublishesToPaymentDeadLetterTopic() {
-        var handler = configuration.paymentErrorHandler(kafkaTemplate);
+        var handler = configuration.paymentErrorHandler(kafkaTemplate, 1000, 2);
         var failure = new IllegalStateException("Temporary payout error");
         when(kafkaTemplate.send(any(ProducerRecord.class))).thenAnswer(invocation -> {
             ProducerRecord<String, Object> published = invocation.getArgument(0);
@@ -81,7 +81,7 @@ class PaymentKafkaErrorHandlerTest {
 
     @Test
     void failedDeadLetterPublicationLeavesRecordUnrecovered() {
-        var handler = configuration.paymentErrorHandler(kafkaTemplate);
+        var handler = configuration.paymentErrorHandler(kafkaTemplate, 1000, 2);
         when(kafkaTemplate.send(any(ProducerRecord.class)))
                 .thenReturn(CompletableFuture.failedFuture(new IllegalStateException("Kafka unavailable")));
 

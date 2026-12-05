@@ -7,6 +7,7 @@ import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.serialization.StringDeserializer;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.kafka.KafkaProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -32,8 +33,6 @@ import java.util.Map;
 @Slf4j
 public class KafkaConsumerConfig {
     private static final String PAYMENT_DLT = "payment-service.DLT";
-    private static final long RETRY_DELAY_MS = 1_000;
-    private static final long MAX_RETRIES = 2;
 
     @Bean
     public ConsumerFactory<String, DeliveryEventDto> consumerFactory(
@@ -74,13 +73,18 @@ public class KafkaConsumerConfig {
     }
 
     @Bean
-    public DefaultErrorHandler paymentErrorHandler(KafkaTemplate<String, Object> kafkaTemplate) {
+    public DefaultErrorHandler paymentErrorHandler(
+            KafkaTemplate<String, Object> kafkaTemplate,
+            @Value("${payment.kafka.retry-delay-ms}") long retryDelayMs,
+            @Value("${payment.kafka.max-retries}") long maxRetries
+    ) {
         // The DLT stores payment failures from multiple input topics and retains their original offsets in headers.
         var recoverer = new DeadLetterPublishingRecoverer(kafkaTemplate,
                 (record, failure) -> new TopicPartition(PAYMENT_DLT, -1));
         recoverer.setFailIfSendResultIsError(true);
 
-        var errorHandler = new DefaultErrorHandler(recoverer, new FixedBackOff(RETRY_DELAY_MS, MAX_RETRIES));
+        log.debug("Payment Kafka retry settings: delayMs={}, maxRetries={}", retryDelayMs, maxRetries);
+        var errorHandler = new DefaultErrorHandler(recoverer, new FixedBackOff(retryDelayMs, maxRetries));
         errorHandler.addNotRetryableExceptions(IllegalArgumentException.class);
         errorHandler.setSeekAfterError(false);
         errorHandler.setRetryListeners(new RetryListener() {
