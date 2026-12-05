@@ -4,13 +4,13 @@ package com.globallogix.service;
 import lombok.RequiredArgsConstructor;
 
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.mail.SimpleMailMessage;
-import org.springframework.mail.javamail.JavaMailSender;
-import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
+import org.thymeleaf.ITemplateEngine;
+import org.thymeleaf.context.Context;
 
 import java.math.BigDecimal;
+import java.util.Locale;
+import java.util.Map;
 
 @Service
 @Slf4j
@@ -18,6 +18,7 @@ import java.math.BigDecimal;
 public class EmailService implements DeliveryEmailNotifications {
 
     private final MailDelivery sendMailService;
+    private final ITemplateEngine templates;
 
 
     public void sendDeliveryOfferEmail(String email, String route, BigDecimal price){
@@ -93,10 +94,19 @@ public class EmailService implements DeliveryEmailNotifications {
     @Override
     public void sendPaymentUrl(Long deliveryId, String senderEmail, String confirmationUrl) {
         String subject = "Оплата доставки №" + deliveryId;
-        String text = """
-                Подтвердите оплату доставки №%s в ЮKassa:
+        String plainText = """
+                Подтвердите оплату доставки №%s в ЮKassa.
+
+                Сумма будет зарезервирована до списания после подтверждения вручения.
+
+                Ссылка на оплату
                 %s
                 """.formatted(deliveryId, confirmationUrl);
-        sendMailService.sendSimpleMail(senderEmail, subject, text);
+        var context = new Context(Locale.forLanguageTag("ru"), Map.of(
+                "deliveryId", deliveryId,
+                "confirmationUrl", confirmationUrl
+        ));
+        String html = templates.process("mail/payment-confirmation", context);
+        sendMailService.sendHtmlMail(senderEmail, subject, plainText, html);
     }
 }
