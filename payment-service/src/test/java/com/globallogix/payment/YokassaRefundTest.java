@@ -41,7 +41,8 @@ class YokassaRefundTest {
     void setUp() {
         var builder = RestClient.builder();
         server = MockRestServiceServer.bindTo(builder).build();
-        var client = new YokassaClient(new YooKassaPaymentApi(builder, "shop", "secret"), "https://example.test/return");
+        var api = new YooKassaPaymentApi(builder, "shop", "secret", "https://api.yookassa.ru");
+        var client = new YokassaClient(api, "https://example.test/return");
         var transactionManager = mock(PlatformTransactionManager.class);
         when(transactionManager.getTransaction(any())).thenAnswer(invocation -> new SimpleTransactionStatus());
         service = new PaymentService(client, repository, mock(PaymentNotificationOutboxRepository.class), transactionManager);

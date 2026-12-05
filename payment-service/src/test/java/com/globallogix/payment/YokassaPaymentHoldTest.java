@@ -27,7 +27,8 @@ class YokassaPaymentHoldTest {
     void onlyAnUnexpiredAuthorizationAllowsPickup(String status, Long expiryOffsetSeconds, boolean ready) {
         var builder = RestClient.builder();
         var server = MockRestServiceServer.bindTo(builder).build();
-        var client = new YokassaClient(new YooKassaPaymentApi(builder, "shop", "secret"), "https://example.test/return");
+        var api = new YooKassaPaymentApi(builder, "shop", "secret", "https://api.yookassa.ru");
+        var client = new YokassaClient(api, "https://example.test/return");
         String expiry = expiryOffsetSeconds == null ? "null" : "\"" + Instant.now().plusSeconds(expiryOffsetSeconds) + "\"";
 
         server.expect(requestTo("https://api.yookassa.ru/v3/payments/external-42"))

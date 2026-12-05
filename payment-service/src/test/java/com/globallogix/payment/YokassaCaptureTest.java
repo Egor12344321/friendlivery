@@ -45,7 +45,8 @@ class YokassaCaptureTest {
     void setUp() {
         var builder = RestClient.builder();
         server = MockRestServiceServer.bindTo(builder).build();
-        client = new YokassaClient(new YooKassaPaymentApi(builder, "shop", "secret"), "https://example.test/return");
+        var api = new YooKassaPaymentApi(builder, "shop", "secret", "https://api.yookassa.ru");
+        client = new YokassaClient(api, "https://example.test/return");
     }
 
     @Test

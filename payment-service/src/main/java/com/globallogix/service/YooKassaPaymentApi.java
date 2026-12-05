@@ -20,10 +20,11 @@ public class YooKassaPaymentApi {
 
     public YooKassaPaymentApi(
             RestClient.Builder builder,
-            @Value("${YOOKASSA_SHOP_ID:}") String shopId,
-            @Value("${YOOKASSA_SECRET_KEY:}") String secretKey
+            @Value("${yookassa.shop-id}") String shopId,
+            @Value("${yookassa.secret-key}") String secretKey,
+            @Value("${yookassa.base-url}") String baseUrl
     ) {
-        this.restClient = builder.baseUrl("https://api.yookassa.ru").build();
+        this.restClient = builder.baseUrl(baseUrl).build();
         this.shopId = shopId;
         this.secretKey = secretKey;
     }

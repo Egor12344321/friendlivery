@@ -21,7 +21,7 @@ public class YokassaClient implements PaymentProvider {
 
     public YokassaClient(
             YooKassaPaymentApi paymentApi,
-            @Value("${YOOKASSA_RETURN_URL:https://example.com/}") String returnUrl
+            @Value("${yookassa.return-url}") String returnUrl
     ) {
         this.paymentApi = paymentApi;
         this.returnUrl = returnUrl;
