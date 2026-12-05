@@ -1,5 +1,6 @@
 package com.globallogix.delivery.controller;
 
+import com.globallogix.delivery.dto.request.ConfirmPickupRequest;
 import com.globallogix.delivery.dto.request.DeliveryRequest;
 import com.globallogix.delivery.dto.response.DeliveryResponse;
 import com.globallogix.delivery.service.DeliveryLifecycle;
@@ -91,9 +92,11 @@ public class DeliveryController {
     @PostMapping("/{deliveryId}/confirm-pickup")
     @Tag(name = "Подтверждение передачи доставки курьером")
     public ResponseEntity<DeliveryResponse> confirmPickUp(@PathVariable Long deliveryId,
-                                                  @RequestHeader("X-User-Id") Long courierId) {
-        log.info("Подтверждение получения доставки {} курьером {}", deliveryId, courierId);
-        DeliveryResponse response = deliveryAssignmentService.confirmDeliveryByCourier(deliveryId, courierId);
+                                                          @RequestHeader("X-User-Id") Long courierId,
+                                                          @RequestBody(required = false) ConfirmPickupRequest request) {
+        String token = request == null ? null : request.token();
+        DeliveryResponse response = deliveryAssignmentService.confirmDeliveryByCourier(deliveryId, courierId, token);
+        log.info("Confirmed courier pickup by QR: deliveryId={}, courierId={}", deliveryId, courierId);
         return ResponseEntity.ok(response);
     }
 

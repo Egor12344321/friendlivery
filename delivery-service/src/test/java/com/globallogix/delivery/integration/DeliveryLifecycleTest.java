@@ -6,6 +6,7 @@ import com.globallogix.delivery.client.IpLocationLookup;
 import com.globallogix.delivery.client.PaymentHoldClient;
 import com.globallogix.delivery.config.GeoAuditConfig;
 import com.globallogix.delivery.config.ObjectMapperConfiguration;
+import com.globallogix.delivery.controller.DeliveryController;
 import com.globallogix.delivery.controller.DeliveryHandoverQrController;
 import com.globallogix.delivery.dto.response.DeliveryResponse;
 import com.globallogix.delivery.entity.Delivery;
@@ -19,8 +20,10 @@ import com.globallogix.delivery.repository.DeliveryRepository;
 import com.globallogix.delivery.qr.QrPngRenderer;
 import com.globallogix.delivery.security.HandoverTokens;
 import com.globallogix.delivery.service.DeliveryAssignmentService;
-import com.globallogix.delivery.service.DeliveryLifecycle;
+import com.globallogix.delivery.service.DeliveryCreator;
 import com.globallogix.delivery.service.DeliveryHandoverService;
+import com.globallogix.delivery.service.DeliveryLifecycle;
+import com.globallogix.delivery.service.DeliveryQueries;
 import com.google.zxing.BinaryBitmap;
 import com.google.zxing.client.j2se.BufferedImageLuminanceSource;
 import com.google.zxing.common.HybridBinarizer;
@@ -38,8 +41,10 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.EnableAspectJAutoProxy;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -61,6 +66,7 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
@@ -69,8 +75,10 @@ import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
@@ -137,9 +145,7 @@ class DeliveryLifecycleTest {
                 .andExpect(header().string("Cache-Control", "no-store"))
                 .andReturn().getResponse().getContentAsByteArray();
 
-        var image = ImageIO.read(new ByteArrayInputStream(png));
-        var bitmap = new BinaryBitmap(new HybridBinarizer(new BufferedImageLuminanceSource(image)));
-        String token = new QRCodeReader().decode(bitmap).getText();
+        String token = readQrToken(png);
         byte[] hash = MessageDigest.getInstance("SHA-256").digest(token.getBytes(StandardCharsets.UTF_8));
         var stored = repository.findById(deliveryId).orElseThrow();
 
@@ -166,11 +172,75 @@ class DeliveryLifecycleTest {
         assertThat(repository.findById(deliveryId).orElseThrow().getHandoverTokenHash()).isNull();
     }
 
+    @Test
+    void acceptsOnlyTheCurrentQrAndConsumesItOnPickup() throws Exception {
+        Long deliveryId = createDelivery(DeliveryStatus.PICKUP_PENDING, COURIER_ID).getId();
+        String replacedToken = readQrToken(requestHandoverQr(deliveryId, SENDER_ID)
+                .andReturn().getResponse().getContentAsByteArray());
+        String currentToken = readQrToken(requestHandoverQr(deliveryId, SENDER_ID)
+                .andReturn().getResponse().getContentAsByteArray());
+        when(paymentHoldClient.hasActiveHold(deliveryId)).thenReturn(true);
+
+        scanHandoverQr(deliveryId, replacedToken).andExpect(status().isBadRequest());
+        scanHandoverQr(deliveryId, currentToken).andExpect(status().isOk());
+        var accepted = repository.findById(deliveryId).orElseThrow();
+        assertThat(accepted.getStatus()).isEqualTo(DeliveryStatus.IN_PROGRESS);
+        assertThat(accepted.getHandoverTokenHash()).isNull();
+        assertThat(accepted.getHandoverTokenExpiresAt()).isNull();
+        assertThat(accepted.getCourierAcceptedAt()).isNotNull();
+
+        scanHandoverQr(deliveryId, currentToken).andExpect(status().isBadRequest());
+        assertThat(repository.findById(deliveryId).orElseThrow().getCourierAcceptedAt())
+                .isEqualTo(accepted.getCourierAcceptedAt());
+        verify(paymentHoldClient).hasActiveHold(deliveryId);
+    }
+
+    @Test
+    void oldPickupRequestWithoutQrCannotStartDelivery() throws Exception {
+        Long deliveryId = createDelivery(DeliveryStatus.PICKUP_PENDING, COURIER_ID).getId();
+
+        handoverApi().perform(post("/api/deliveries/{id}/confirm-pickup", deliveryId).header("X-User-Id", COURIER_ID))
+                .andExpect(status().isBadRequest());
+
+        assertThat(repository.findById(deliveryId).orElseThrow().getStatus()).isEqualTo(DeliveryStatus.PICKUP_PENDING);
+        verifyNoInteractions(paymentHoldClient);
+    }
+
+    @Test
+    void malformedPickupRequestIsRejectedWithoutEchoingTheBody() throws Exception {
+        Long deliveryId = createDelivery(DeliveryStatus.PICKUP_PENDING, COURIER_ID).getId();
+        String secret = "sample-secret-qr-token";
+
+        var result = handoverApi().perform(post("/api/deliveries/{id}/confirm-pickup", deliveryId)
+                        .header("X-User-Id", COURIER_ID).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"token\":\"" + secret + "\""))
+                .andExpect(status().isBadRequest()).andReturn();
+
+        assertThat(result.getResponse().getContentAsString()).doesNotContain(secret);
+        verifyNoInteractions(paymentHoldClient);
+    }
+
+    private String readQrToken(byte[] png) throws Exception {
+        var image = ImageIO.read(new ByteArrayInputStream(png));
+        var bitmap = new BinaryBitmap(new HybridBinarizer(new BufferedImageLuminanceSource(image)));
+        return new QRCodeReader().decode(bitmap).getText();
+    }
+
     private ResultActions requestHandoverQr(Long deliveryId, Long userId) throws Exception {
-        return MockMvcBuilders.standaloneSetup(new DeliveryHandoverQrController(handoverService, new QrPngRenderer()))
+        return handoverApi().perform(post("/api/deliveries/{id}/handover-qr", deliveryId).header("X-User-Id", userId));
+    }
+
+    private ResultActions scanHandoverQr(Long deliveryId, String token) throws Exception {
+        return handoverApi().perform(post("/api/deliveries/{id}/confirm-pickup", deliveryId)
+                .header("X-User-Id", COURIER_ID).contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(Map.of("token", token))));
+    }
+
+    private MockMvc handoverApi() {
+        return MockMvcBuilders.standaloneSetup(new DeliveryHandoverQrController(handoverService, new QrPngRenderer()),
+                        new DeliveryController(mock(DeliveryCreator.class), mock(DeliveryQueries.class), service))
                 .setControllerAdvice(new GlobalExceptionHandler())
-                .build()
-                .perform(post("/api/deliveries/{id}/handover-qr", deliveryId).header("X-User-Id", userId));
+                .build();
     }
 
     @Test

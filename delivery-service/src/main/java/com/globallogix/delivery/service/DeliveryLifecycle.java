@@ -10,7 +10,7 @@ public interface DeliveryLifecycle {
 
     DeliveryResponse confirmDeliveryBySender(Long deliveryId, Long senderId);
 
-    DeliveryResponse confirmDeliveryByCourier(Long deliveryId, Long courierId);
+    DeliveryResponse confirmDeliveryByCourier(Long deliveryId, Long courierId, String token);
 
     DeliveryResponse confirmDelivery(Long deliveryId, Long courierId);
 

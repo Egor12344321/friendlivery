@@ -9,6 +9,7 @@ import com.globallogix.delivery.exceptions.custom_exceptions.PaymentHoldUnavaila
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -18,6 +19,13 @@ import java.time.LocalDateTime;
 @RestControllerAdvice
 @Slf4j
 public class GlobalExceptionHandler {
+
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ResponseEntity<ErrorResponseDto> handleUnreadableBody(HttpMessageNotReadableException error) {
+        log.info("Rejected unreadable request body: errorType={}", error.getClass().getSimpleName());
+        var response = new ErrorResponseDto("Bad request", "Request body could not be read", LocalDateTime.now());
+        return ResponseEntity.badRequest().body(response);
+    }
 
     @ExceptionHandler(PaymentHoldUnavailableException.class)
     public ResponseEntity<ErrorResponseDto> handlePaymentHoldUnavailable(PaymentHoldUnavailableException error) {

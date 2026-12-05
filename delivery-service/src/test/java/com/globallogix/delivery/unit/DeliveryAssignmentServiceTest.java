@@ -8,14 +8,17 @@ import com.globallogix.delivery.exceptions.custom_exceptions.DeliveryAccessDenie
 import com.globallogix.delivery.exceptions.custom_exceptions.DeliveryNotAvailableException;
 import com.globallogix.delivery.exceptions.custom_exceptions.DeliveryNotFoundException;
 import com.globallogix.delivery.repository.DeliveryRepository;
+import com.globallogix.delivery.security.HandoverTokens;
 import com.globallogix.delivery.service.DeliveryAssignmentService;
 import com.globallogix.delivery.service.EventPublisher;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.Optional;
 
@@ -34,6 +37,9 @@ class DeliveryAssignmentServiceTest {
 
     @Mock
     private PaymentHoldClient paymentHoldClient;
+
+    @Spy
+    private HandoverTokens handoverTokens = new HandoverTokens();
 
     @InjectMocks
     private DeliveryAssignmentService deliveryAssignmentService;
@@ -192,16 +198,18 @@ class DeliveryAssignmentServiceTest {
         Long courierId = 555L;
 
         Delivery delivery = createTestDelivery(deliveryId, DeliveryStatus.PICKUP_PENDING, 123L, courierId);
-        Delivery updatedDelivery = createTestDelivery(deliveryId, DeliveryStatus.IN_PROGRESS, 123L, courierId);
+        String token = storeHandoverToken(delivery, Instant.now().plusSeconds(60));
 
         when(deliveryRepository.findByIdForUpdate(deliveryId)).thenReturn(Optional.of(delivery));
         when(paymentHoldClient.hasActiveHold(deliveryId)).thenReturn(true);
-        when(deliveryRepository.save(any(Delivery.class))).thenReturn(updatedDelivery);
+        when(deliveryRepository.save(delivery)).thenReturn(delivery);
 
-        DeliveryResponse result = deliveryAssignmentService.confirmDeliveryByCourier(deliveryId, courierId);
+        DeliveryResponse result = deliveryAssignmentService.confirmDeliveryByCourier(deliveryId, courierId, token);
 
         assertNotNull(result);
         assertEquals(DeliveryStatus.IN_PROGRESS, result.status());
+        assertNull(delivery.getHandoverTokenHash());
+        assertNull(delivery.getHandoverTokenExpiresAt());
         verify(deliveryRepository).findByIdForUpdate(deliveryId);
         verify(deliveryRepository).save(any(Delivery.class));
     }
@@ -209,13 +217,16 @@ class DeliveryAssignmentServiceTest {
     @Test
     void courierCannotStartDeliveryWithoutAnActivePaymentHold() {
         var delivery = createTestDelivery(1L, DeliveryStatus.PICKUP_PENDING, 123L, 555L);
+        String token = storeHandoverToken(delivery, Instant.now().plusSeconds(60));
         when(deliveryRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(delivery));
 
         assertThrows(DeliveryNotAvailableException.class,
-                () -> deliveryAssignmentService.confirmDeliveryByCourier(1L, 555L));
+                () -> deliveryAssignmentService.confirmDeliveryByCourier(1L, 555L, token));
 
         assertEquals(DeliveryStatus.PICKUP_PENDING, delivery.getStatus());
         assertNull(delivery.getCourierAcceptedAt());
+        assertEquals(handoverTokens.hash(token), delivery.getHandoverTokenHash());
+        verify(paymentHoldClient).hasActiveHold(1L);
         verify(deliveryRepository, never()).save(any());
     }
 
@@ -230,11 +241,32 @@ class DeliveryAssignmentServiceTest {
         when(deliveryRepository.findByIdForUpdate(deliveryId)).thenReturn(Optional.of(delivery));
 
         DeliveryAccessDeniedException exception = assertThrows(DeliveryAccessDeniedException.class,
-                () -> deliveryAssignmentService.confirmDeliveryByCourier(deliveryId, courierId));
+                () -> deliveryAssignmentService.confirmDeliveryByCourier(deliveryId, courierId, handoverTokens.generate()));
 
         assertEquals("Not authorized", exception.getMessage());
         verify(deliveryRepository).findByIdForUpdate(deliveryId);
         verify(deliveryRepository, never()).save(any());
+    }
+
+    @Test
+    void expiredQrCannotStartDelivery() {
+        var delivery = createTestDelivery(1L, DeliveryStatus.PICKUP_PENDING, 123L, 555L);
+        String token = storeHandoverToken(delivery, Instant.now().minusSeconds(1));
+        when(deliveryRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(delivery));
+
+        assertThrows(DeliveryNotAvailableException.class,
+                () -> deliveryAssignmentService.confirmDeliveryByCourier(1L, 555L, token));
+
+        assertEquals(DeliveryStatus.PICKUP_PENDING, delivery.getStatus());
+        verifyNoInteractions(paymentHoldClient);
+        verify(deliveryRepository, never()).save(any());
+    }
+
+    private String storeHandoverToken(Delivery delivery, Instant expiresAt) {
+        String token = handoverTokens.generate();
+        delivery.setHandoverTokenHash(handoverTokens.hash(token));
+        delivery.setHandoverTokenExpiresAt(expiresAt);
+        return token;
     }
 
     @Test

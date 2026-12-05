@@ -98,13 +98,30 @@ paths:
         required: true
         schema:
           type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token:
+                  type: string
+                  description: Одноразовый токен, считанный из QR передачи.
       responses:
         "200":
-          description: OK
+          description: Приём посылки подтверждён.
           content:
             '*/*':
               schema:
                 $ref: "#/components/schemas/DeliveryResponse"
+        "400":
+          description: Код отсутствует, недействителен или просрочен, либо доставка ещё не готова к приёму.
+        "403":
+          description: Пользователь не назначен курьером этой доставки.
+        "503":
+          description: Сервис проверки резерва временно недоступен.
   /api/deliveries/{deliveryId}/confirm-handover:
     post:
       tags:

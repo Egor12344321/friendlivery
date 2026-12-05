@@ -10,12 +10,14 @@ import com.globallogix.delivery.exceptions.custom_exceptions.DeliveryAccessDenie
 import com.globallogix.delivery.exceptions.custom_exceptions.DeliveryNotAvailableException;
 import com.globallogix.delivery.exceptions.custom_exceptions.DeliveryNotFoundException;
 import com.globallogix.delivery.repository.DeliveryRepository;
+import com.globallogix.delivery.security.HandoverTokens;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.Assert;
 
+import java.time.Instant;
 import java.time.LocalDateTime;
 
 @Service
@@ -25,6 +27,7 @@ public class DeliveryAssignmentService implements DeliveryLifecycle {
     private final DeliveryRepository deliveryRepository;
     private final EventPublisher eventPublisher;
     private final PaymentHoldClient paymentHoldClient;
+    private final HandoverTokens handoverTokens;
 
 
     @Transactional
@@ -87,22 +90,34 @@ public class DeliveryAssignmentService implements DeliveryLifecycle {
     @Transactional
     @GeoAudit
     @Override
-    public DeliveryResponse confirmDeliveryByCourier(Long deliveryId, Long courierId) {
+    public DeliveryResponse confirmDeliveryByCourier(Long deliveryId, Long courierId, String token) {
         log.debug("Courier pickup requested: deliveryId={}, courierId={}", deliveryId, courierId);
         Delivery delivery = findForUpdate(deliveryId);
         if (courierId == null || !courierId.equals(delivery.getCourierId())) {
+            log.warn("Courier pickup denied for unassigned user: deliveryId={}, courierId={}", deliveryId, courierId);
             throw new DeliveryAccessDeniedException();
         }
         requireStatus(delivery, DeliveryStatus.PICKUP_PENDING);
+        requireValidHandoverToken(delivery, courierId, token);
         if (!paymentHoldClient.hasActiveHold(deliveryId)) {
-            log.info("Courier pickup blocked by inactive payment hold: deliveryId={}", deliveryId);
+            log.info("Courier pickup blocked by inactive payment hold: deliveryId={}, courierId={}", deliveryId, courierId);
             throw new DeliveryNotAvailableException("An active payment authorization is required before pickup");
         }
+        delivery.setHandoverTokenHash(null);
+        delivery.setHandoverTokenExpiresAt(null);
         delivery.setCourierAcceptedAt(LocalDateTime.now());
         delivery.setStatus(DeliveryStatus.IN_PROGRESS);
-        log.info("Courier accepted delivery with an active payment hold: deliveryId={}, courierId={}",
-                deliveryId, courierId);
         return DeliveryMapper.mapToDeliveryResponse(deliveryRepository.save(delivery));
+    }
+
+    private void requireValidHandoverToken(Delivery delivery, Long courierId, String token) {
+        Instant expiresAt = delivery.getHandoverTokenExpiresAt();
+        if (expiresAt == null || !expiresAt.isAfter(Instant.now())
+                || !handoverTokens.matches(token, delivery.getHandoverTokenHash())) {
+            log.warn("Courier pickup denied by invalid or expired QR: deliveryId={}, courierId={}",
+                    delivery.getId(), courierId);
+            throw new DeliveryNotAvailableException("Handover QR is invalid or expired");
+        }
     }
 
 
@@ -144,6 +159,8 @@ public class DeliveryAssignmentService implements DeliveryLifecycle {
 
     private void requireStatus(Delivery delivery, DeliveryStatus expected) {
         if (delivery.getStatus() != expected) {
+            log.info("Delivery status rejected: deliveryId={}, status={}, expected={}",
+                    delivery.getId(), delivery.getStatus(), expected);
             throw new DeliveryNotAvailableException("Delivery must be in " + expected + " to confirm this step");
         }
     }

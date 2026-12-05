@@ -11,6 +11,7 @@ import java.util.HexFormat;
 
 @Component
 public class HandoverTokens {
+    private static final int ENCODED_TOKEN_LENGTH = 43;
     private final SecureRandom random = new SecureRandom();
 
     public String generate() {
@@ -26,5 +27,11 @@ public class HandoverTokens {
         } catch (NoSuchAlgorithmException failure) {
             throw new IllegalStateException("SHA-256 is unavailable", failure);
         }
+    }
+
+    public boolean matches(String token, String expectedHash) {
+        return token != null && token.length() == ENCODED_TOKEN_LENGTH && expectedHash != null
+                && MessageDigest.isEqual(hash(token).getBytes(StandardCharsets.US_ASCII),
+                expectedHash.getBytes(StandardCharsets.US_ASCII));
     }
 }
