@@ -33,6 +33,18 @@ spec:
               value: "-Xms64m -Xmx192m"
             - name: SPRING_DATASOURCE_URL
               value: jdbc:postgresql://postgres-db:5432/globallogix?currentSchema=delivery_schema
+            - name: MANAGEMENT_OTLP_TRACING_ENDPOINT
+              valueFrom:
+                configMapKeyRef:
+                  name: friendlivery-tracing
+                  key: MANAGEMENT_OTLP_TRACING_ENDPOINT
+                  optional: true
+            - name: MANAGEMENT_TRACING_SAMPLING_PROBABILITY
+              valueFrom:
+                configMapKeyRef:
+                  name: friendlivery-tracing
+                  key: MANAGEMENT_TRACING_SAMPLING_PROBABILITY
+                  optional: true
           ports:
             - name: http
               containerPort: 8080

@@ -10,6 +10,25 @@
 
 Для отката запусти тот же workflow с SHA предыдущей рабочей сборки. Перед откатом проверь совместимость старой версии со схемой БД. Базовый `kustomization.yaml` выставляет теги из YAML, поэтому обычные обновления образов выполняй через этот workflow.
 
+## Включить Jaeger
+
+Для проверки трасс есть отдельный набор манифестов `k8s/observability`. Jaeger принимает OTLP внутри кластера. Он хранит до 500 трасс в памяти и теряет их при перезапуске. Для новых трасс приложения используют выборку 10%. Jaeger запрашивает 64 МиБ памяти и имеет лимит 192 МиБ.
+
+Сначала выложи через workflow образы `delivery-service` и `api-gateway` с поддержкой OTLP. Затем на управляющем узле из корня репозитория запусти Jaeger и подключи к нему сервисы по одному. Команды `set env` сохраняют текущие образы приложений.
+
+```bash
+k3s kubectl apply -k k8s/observability
+k3s kubectl -n friendlivery rollout status deployment/jaeger
+k3s kubectl -n friendlivery set env deployment/delivery-service --from=configmap/friendlivery-tracing
+k3s kubectl -n friendlivery rollout status deployment/delivery-service
+k3s kubectl -n friendlivery set env deployment/api-gateway --from=configmap/friendlivery-tracing
+k3s kubectl -n friendlivery rollout status deployment/api-gateway
+```
+
+Для доступа к интерфейсу запусти `kubectl -n friendlivery port-forward svc/jaeger 16686:16686` на машине с доступом к API кластера. В Jaeger по адресу `http://localhost:16686` выбери сервис `api-gateway` и найди трассу запроса к `/api/deliveries`. При выборке 10% может понадобиться несколько запросов.
+
+Чтобы поменять адрес приёмника или долю трасс, обнови `tracing-config.yaml`, повтори `apply -k` и перезапусти оба приложения по очереди. Новые pod'ы прочитают обновлённый ConfigMap при запуске.
+
 ## Разовая настройка доступа
 
 ### 1. Подготовить SSH-доступ

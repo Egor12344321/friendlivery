@@ -33,6 +33,18 @@ spec:
               value: redis-cache
             - name: SPRING_REDIS_HOST
               value: redis-cache
+            - name: MANAGEMENT_OTLP_TRACING_ENDPOINT
+              valueFrom:
+                configMapKeyRef:
+                  name: friendlivery-tracing
+                  key: MANAGEMENT_OTLP_TRACING_ENDPOINT
+                  optional: true
+            - name: MANAGEMENT_TRACING_SAMPLING_PROBABILITY
+              valueFrom:
+                configMapKeyRef:
+                  name: friendlivery-tracing
+                  key: MANAGEMENT_TRACING_SAMPLING_PROBABILITY
+                  optional: true
           ports:
             - name: http
               containerPort: 8080
