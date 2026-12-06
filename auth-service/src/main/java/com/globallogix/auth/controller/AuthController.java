@@ -76,7 +76,6 @@ public class AuthController {
             log.error("CONTROLLER: Refresh not in cookie header");
             return createErrorResponse("Refresh token отсутствует");
         }
-        log.info("Refresh token found in cookie: {}", refreshToken);
         try {
 
             UpdateTokens result = refreshTokenService.updateTokens(refreshToken);

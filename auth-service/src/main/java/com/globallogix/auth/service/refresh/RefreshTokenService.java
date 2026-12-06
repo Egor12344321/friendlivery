@@ -1,10 +1,9 @@
 package com.globallogix.auth.service.refresh;
 
-
 import com.globallogix.auth.dto.response.authorization.UpdateTokens;
 import com.globallogix.auth.entity.User;
-import com.globallogix.auth.exception.TokenNotFoundException;
 import com.globallogix.auth.exception.InvalidTokenRefreshException;
+import com.globallogix.auth.exception.TokenNotFoundException;
 import com.globallogix.auth.exception.UserNotFoundException;
 import com.globallogix.auth.repository.UserRepository;
 import com.globallogix.auth.security.TokenService;
@@ -20,39 +19,27 @@ public class RefreshTokenService implements RefreshTokenOperations {
     private final UserRepository userRepository;
     private final TokenService jwtUtil;
 
-
     @Override
     public UpdateTokens updateTokens(String refresh) {
-            log.info("SERVICE: Updating tokens");
-            String username = jwtUtil.extractUsername(refresh);
-            if (!jwtUtil.validateToken(refresh)){
-                throw new InvalidTokenRefreshException("Срок действия рефршен токена истек, надо заново регистрироваться");
-            }
-            String refreshFromRedis = redisServiceCrud.getRefreshTokenFromCache(username)
-                    .orElseThrow(() -> new TokenNotFoundException("Токен не найден"));
-            log.info("Токен из кук найден и является валидным для пользователя: {}", username);
-            log.info("Токен из кук: {}", refresh);
-            log.info("Токен из cache найден и является валидным для пользователя: {}", jwtUtil.extractUsername(refreshFromRedis));
-            log.info("Токен из Redis: {}", refreshFromRedis);
+        String username = jwtUtil.findRefreshSubject(refresh)
+                .orElseThrow(() -> new InvalidTokenRefreshException("Недействительный refresh-токен"));
+        String storedRefresh = redisServiceCrud.getRefreshTokenFromCache(username)
+                .orElseThrow(() -> new TokenNotFoundException("Токен не найден"));
+        if (!refresh.equals(storedRefresh)) {
+            log.debug("Refresh token does not match the stored session");
+            throw new InvalidTokenRefreshException("Refresh-сессия недействительна");
+        }
 
-            if (jwtUtil.validateToken(refresh) && refresh.equals(refreshFromRedis)) {
-                User user = userRepository.findByUsername(username)
-                        .orElseThrow(() -> new UserNotFoundException("Пользователь с таким username не найден"));
+        User user = userRepository.findByUsername(username)
+                .orElseThrow(() -> new UserNotFoundException("Пользователь с таким username не найден"));
+        String updatedRefresh = jwtUtil.generateRefreshToken(user);
+        redisServiceCrud.saveRefreshToCache(updatedRefresh, username);
+        log.info("Tokens refreshed for userId={}", user.getId());
 
-                String updatedRefresh = jwtUtil.generateRefreshToken(user);
-                redisServiceCrud.saveRefreshToCache(updatedRefresh, username);
-
-                return UpdateTokens.builder()
-                        .accessToken(jwtUtil.generateToken(user))
-                        .refreshToken(updatedRefresh)
-                        .message("Токены обновлены")
-                        .build();
-            }
-            log.error("Рефреш в редисе и в куках не совпадает");
-            throw new InvalidTokenRefreshException("Токены в куках и редисе не совпадают");
-
-
+        return UpdateTokens.builder()
+                .accessToken(jwtUtil.generateToken(user))
+                .refreshToken(updatedRefresh)
+                .message("Токены обновлены")
+                .build();
     }
-
-
 }

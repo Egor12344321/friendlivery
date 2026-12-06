@@ -178,12 +178,13 @@ class AuthServiceTest {
         String token = "jwt-token";
         String username = "testuser";
 
-        when(jwtUtil.extractUsername(token)).thenReturn(username);
+        when(jwtUtil.findRefreshSubject(token)).thenReturn(Optional.of(username));
+        when(redisServiceCrud.getRefreshTokenFromCache(username)).thenReturn(Optional.of(token));
         doNothing().when(redisServiceCrud).deleteTokenFromCache(username);
 
         authService.logout(token);
 
-        verify(jwtUtil).extractUsername(token);
+        verify(jwtUtil).findRefreshSubject(token);
         verify(redisServiceCrud).deleteTokenFromCache(username);
     }
 }
