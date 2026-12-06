@@ -27,7 +27,9 @@ k3s kubectl -n friendlivery rollout status deployment/api-gateway
 
 Для доступа к интерфейсу запусти `kubectl -n friendlivery port-forward svc/jaeger 16686:16686` на машине с доступом к API кластера. В Jaeger по адресу `http://localhost:16686` выбери сервис `api-gateway` и найди трассу запроса к `/api/deliveries`. При выборке 10% может понадобиться несколько запросов.
 
-Чтобы поменять адрес приёмника или долю трасс, обнови `tracing-config.yaml`, повтори `apply -k` и перезапусти оба приложения по очереди. Новые pod'ы прочитают обновлённый ConfigMap при запуске.
+После проверки этой цепочки можно подключить `auth-service`, `chat-service`, `flight-service`, `payment-service` и `notifications-service`. Для каждого сначала выложи образ с поддержкой OTLP, затем повтори `set env` и дождись готовности через `rollout status`, подставив имя сервиса.
+
+Чтобы поменять адрес приёмника или долю трасс, обнови `tracing-config.yaml`, повтори `apply -k` и перезапусти подключённые приложения по очереди. Новые pod'ы прочитают обновлённый ConfigMap при запуске.
 
 ## Разовая настройка доступа
 

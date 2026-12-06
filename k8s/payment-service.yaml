@@ -26,6 +26,18 @@ spec:
           env:
             - name: JAVA_TOOL_OPTIONS
               value: "-Xms64m -Xmx192m"
+            - name: MANAGEMENT_OTLP_TRACING_ENDPOINT
+              valueFrom:
+                configMapKeyRef:
+                  name: friendlivery-tracing
+                  key: MANAGEMENT_OTLP_TRACING_ENDPOINT
+                  optional: true
+            - name: MANAGEMENT_TRACING_SAMPLING_PROBABILITY
+              valueFrom:
+                configMapKeyRef:
+                  name: friendlivery-tracing
+                  key: MANAGEMENT_TRACING_SAMPLING_PROBABILITY
+                  optional: true
           envFrom:
             - configMapRef:
                 name: friendlivery-app
