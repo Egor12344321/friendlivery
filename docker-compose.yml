@@ -86,6 +86,7 @@ services:
     ports:
       - "8081:8080"
     environment:
+      AUTH_REFRESH_COOKIE_SECURE: "false"
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres-db:5432/globallogix
       SPRING_DATASOURCE_USERNAME: postgres
       SPRING_DATASOURCE_PASSWORD: egor

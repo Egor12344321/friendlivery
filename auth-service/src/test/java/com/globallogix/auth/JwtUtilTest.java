@@ -16,6 +16,7 @@ import java.util.Date;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class JwtUtilTest {
@@ -41,6 +42,7 @@ class JwtUtilTest {
         assertTrue(tokens.findAccessSubject(refresh).isEmpty());
         assertEquals(Optional.of(USERNAME), tokens.findRefreshSubject(refresh));
         assertTrue(tokens.findRefreshSubject(access).isEmpty());
+        assertNotEquals(refresh, tokens.generateRefreshToken(user));
     }
 
     @Test

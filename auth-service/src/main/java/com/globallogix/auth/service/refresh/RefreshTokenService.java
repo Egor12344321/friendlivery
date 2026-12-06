@@ -3,6 +3,7 @@ package com.globallogix.auth.service.refresh;
 import com.globallogix.auth.dto.response.authorization.UpdateTokens;
 import com.globallogix.auth.entity.User;
 import com.globallogix.auth.exception.InvalidTokenRefreshException;
+import com.globallogix.auth.exception.RefreshTokenConflictException;
 import com.globallogix.auth.exception.TokenNotFoundException;
 import com.globallogix.auth.exception.UserNotFoundException;
 import com.globallogix.auth.repository.UserRepository;
@@ -23,23 +24,24 @@ public class RefreshTokenService implements RefreshTokenOperations {
     public UpdateTokens updateTokens(String refresh) {
         String username = jwtUtil.findRefreshSubject(refresh)
                 .orElseThrow(() -> new InvalidTokenRefreshException("Недействительный refresh-токен"));
-        String storedRefresh = redisServiceCrud.getRefreshTokenFromCache(username)
-                .orElseThrow(() -> new TokenNotFoundException("Токен не найден"));
-        if (!refresh.equals(storedRefresh)) {
-            log.debug("Refresh token does not match the stored session");
-            throw new InvalidTokenRefreshException("Refresh-сессия недействительна");
-        }
-
         User user = userRepository.findByUsername(username)
                 .orElseThrow(() -> new UserNotFoundException("Пользователь с таким username не найден"));
+        String updatedAccess = jwtUtil.generateToken(user);
         String updatedRefresh = jwtUtil.generateRefreshToken(user);
-        redisServiceCrud.saveRefreshToCache(updatedRefresh, username);
-        log.info("Tokens refreshed for userId={}", user.getId());
-
-        return UpdateTokens.builder()
-                .accessToken(jwtUtil.generateToken(user))
-                .refreshToken(updatedRefresh)
-                .message("Токены обновлены")
-                .build();
+        return switch (redisServiceCrud.rotateIfMatches(username, refresh, updatedRefresh)) {
+            case MISSING -> throw new TokenNotFoundException("Токен не найден");
+            case MISMATCH -> {
+                log.debug("Refresh session already changed");
+                throw new RefreshTokenConflictException("Refresh-сессия уже обновлена");
+            }
+            case REPLACED -> {
+                log.info("Tokens refreshed for userId={}", user.getId());
+                yield UpdateTokens.builder()
+                        .accessToken(updatedAccess)
+                        .refreshToken(updatedRefresh)
+                        .message("Токены обновлены")
+                        .build();
+            }
+        };
     }
 }

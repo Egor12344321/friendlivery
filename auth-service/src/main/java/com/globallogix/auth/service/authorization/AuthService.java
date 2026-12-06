@@ -118,11 +118,8 @@ public class AuthService implements AuthOperations {
 
     @Override
     public void logout(String token){
-        jwtUtil.findRefreshSubject(token).ifPresent(username -> {
-            if (redisServiceCrud.getRefreshTokenFromCache(username).filter(token::equals).isPresent()) {
-                redisServiceCrud.deleteTokenFromCache(username);
-            }
-        });
+        jwtUtil.findRefreshSubject(token)
+                .ifPresent(username -> redisServiceCrud.deleteIfMatches(username, token));
     }
 
 }

@@ -179,12 +179,10 @@ class AuthServiceTest {
         String username = "testuser";
 
         when(jwtUtil.findRefreshSubject(token)).thenReturn(Optional.of(username));
-        when(redisServiceCrud.getRefreshTokenFromCache(username)).thenReturn(Optional.of(token));
-        doNothing().when(redisServiceCrud).deleteTokenFromCache(username);
 
         authService.logout(token);
 
         verify(jwtUtil).findRefreshSubject(token);
-        verify(redisServiceCrud).deleteTokenFromCache(username);
+        verify(redisServiceCrud).deleteIfMatches(username, token);
     }
 }

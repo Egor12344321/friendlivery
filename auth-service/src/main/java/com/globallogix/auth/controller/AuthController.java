@@ -10,16 +10,14 @@ import com.globallogix.auth.service.authorization.AuthOperations;
 import com.globallogix.auth.service.refresh.RefreshTokenOperations;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
-import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
-import org.springframework.http.ResponseCookie;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.Map;
@@ -33,16 +31,14 @@ import java.util.Map;
 public class AuthController {
     private final AuthOperations authService;
     private final RefreshTokenOperations refreshTokenService;
+    private final RefreshCookies refreshCookies;
 
 
     @Operation(description = "Регистрация пользователя")
     @PostMapping("/register")
     public ResponseEntity<AuthResponse> register(@Valid @RequestBody RegisterRequest request){
         AuthResponse response = authService.register(request);
-        ResponseCookie refreshCookie = moveRefreshTokenToCookie(response);
-        return ResponseEntity.ok()
-                .header(HttpHeaders.SET_COOKIE, refreshCookie.toString())
-                .body(response);
+        return withRefreshCookie(response);
 
     }
 
@@ -52,25 +48,21 @@ public class AuthController {
     public ResponseEntity<AuthResponse> login(@Valid @RequestBody AuthRequest request){
         log.debug("CONTROLLER: Login started");
         AuthResponse response = authService.authenticate(request);
-        ResponseCookie refreshCookie = moveRefreshTokenToCookie(response);
-        return ResponseEntity.ok()
-                .header(HttpHeaders.SET_COOKIE, refreshCookie.toString())
-                .body(response);
+        return withRefreshCookie(response);
     }
 
-    private ResponseCookie moveRefreshTokenToCookie(AuthResponse response) {
-        ResponseCookie cookie = ResponseCookie.from("refresh", response.getRefreshToken())
-                .httpOnly(true)
-                .maxAge(7 * 24 * 60 * 60)
-                .build();
+    private ResponseEntity<AuthResponse> withRefreshCookie(AuthResponse response) {
+        String[] cookies = refreshCookies.issue(response.getRefreshToken());
         response.setRefreshToken(null);
-        return cookie;
+        return ResponseEntity.ok()
+                .header(HttpHeaders.SET_COOKIE, cookies)
+                .body(response);
     }
 
     @PostMapping("/refresh")
     @Operation(description = "Обновить токены")
     public ResponseEntity<?> refreshTokens(
-            @CookieValue(value = "refresh", required = false) String refreshToken) {
+            @CookieValue(value = RefreshCookies.NAME, required = false) String refreshToken) {
         log.debug("CONTROLLER: Updating tokens started");
         if (refreshToken == null || refreshToken.isEmpty()) {
             log.error("CONTROLLER: Refresh not in cookie header");
@@ -80,16 +72,8 @@ public class AuthController {
 
             UpdateTokens result = refreshTokenService.updateTokens(refreshToken);
 
-            ResponseCookie newCookie = ResponseCookie.from("refresh", result.getRefreshToken())
-                    .httpOnly(true)
-                    .secure(false)
-                    .maxAge(7 * 24 * 60 * 60) // 7 дней
-                    .path("/")
-                    .sameSite("Lax")
-                    .build();
-
             return ResponseEntity.ok()
-                    .header(HttpHeaders.SET_COOKIE, newCookie.toString())
+                    .header(HttpHeaders.SET_COOKIE, refreshCookies.issue(result.getRefreshToken()))
                     .body(AuthResponse.builder()
                             .accessToken(result.getAccessToken())
                             .type("Bearer")
@@ -102,49 +86,26 @@ public class AuthController {
     }
 
     private ResponseEntity<?> createErrorResponse(String message) {
-        ResponseCookie deleteCookie = ResponseCookie.from("refresh", "")
-                .httpOnly(true)
-                .secure(false)
-                .maxAge(0)
-                .path("/")
-                .build();
-
         return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
-                .header(HttpHeaders.SET_COOKIE, deleteCookie.toString())
+                .header(HttpHeaders.SET_COOKIE, refreshCookies.clear())
                 .body(Map.of("error", message));
     }
     @PostMapping("/logout")
     @Operation(description = "Выход из системы (логаут)")
     public ResponseEntity<Void> logout(
-            @CookieValue(value = "refresh", required = false) String refreshToken,
-            HttpServletRequest request) {
-
+            @CookieValue(value = RefreshCookies.NAME, required = false) String refreshToken) {
         try {
             if (refreshToken != null) {
                 authService.logout(refreshToken);
             }
-
-            ResponseCookie deleteCookie = ResponseCookie.from("refresh", "")
-                    .httpOnly(true)
-                    .secure(false) // true in production
-                    .maxAge(0)
-                    .path("/")
-                    .build();
-            log.info("Refresh удален из кук");
-            return ResponseEntity.ok()
-                    .header(HttpHeaders.SET_COOKIE, deleteCookie.toString())
-                    .build();
-
-        } catch (Exception e) {
-            ResponseCookie deleteCookie = ResponseCookie.from("refresh", "")
-                    .httpOnly(true)
-                    .maxAge(0)
-                    .path("/")
-                    .build();
-
-            return ResponseEntity.ok()
-                    .header(HttpHeaders.SET_COOKIE, deleteCookie.toString())
+        } catch (DataAccessException unavailableStore) {
+            log.warn("Refresh store unavailable during logout: {}", unavailableStore.getClass().getSimpleName());
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                    .header(HttpHeaders.SET_COOKIE, refreshCookies.clear())
                     .build();
         }
+        return ResponseEntity.ok()
+                .header(HttpHeaders.SET_COOKIE, refreshCookies.clear())
+                .build();
     }
 }

@@ -17,6 +17,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
 
 @Component
 public class JwtUtil implements TokenService {
@@ -89,6 +90,7 @@ public class JwtUtil implements TokenService {
     public String generateRefreshToken(User userDetails) {
         return Jwts.builder()
                 .claim(TOKEN_TYPE, REFRESH)
+                .setId(UUID.randomUUID().toString())
                 .setSubject(userDetails.getUsername())
                 .setIssuedAt(new Date())
                 .setExpiration(new Date(System.currentTimeMillis() + refreshExpiration))

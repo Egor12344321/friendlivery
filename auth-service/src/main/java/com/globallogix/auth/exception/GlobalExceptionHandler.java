@@ -1,29 +1,33 @@
 package com.globallogix.auth.exception;
 
 
+import com.globallogix.auth.controller.RefreshCookies;
 import com.globallogix.auth.dto.response.authorization.AuthResponse;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
-import org.springframework.http.ResponseCookie;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
 @Slf4j
 @RestControllerAdvice
+@RequiredArgsConstructor
 public class GlobalExceptionHandler {
+    private final RefreshCookies refreshCookies;
+
+    @ExceptionHandler(RefreshTokenConflictException.class)
+    public ResponseEntity<AuthResponse> handleRefreshConflict(RefreshTokenConflictException error) {
+        return ResponseEntity.status(HttpStatus.CONFLICT)
+                .body(AuthResponse.builder().message(error.getMessage()).build());
+    }
+
     @ExceptionHandler({TokenNotFoundException.class, InvalidTokenRefreshException.class})
     public ResponseEntity<AuthResponse> handleTokenNotFoundException(RuntimeException e){
         log.error("Handle token exception");
-        ResponseCookie deleteCookie = ResponseCookie.from("refresh", "")
-                .httpOnly(true)
-                .maxAge(0)
-                .path("/")
-                .build();
-
         return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
-                .header(HttpHeaders.SET_COOKIE, deleteCookie.toString())
+                .header(HttpHeaders.SET_COOKIE, refreshCookies.clear())
                 .body(AuthResponse.builder()
                         .message(e.getMessage())
                         .build());
@@ -58,14 +62,8 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(UserNotFoundException.class)
     public ResponseEntity<AuthResponse> handleUserNotFoundException(UserNotFoundException e){
-        ResponseCookie deleteCookie = ResponseCookie.from("refresh", "")
-                .httpOnly(true)
-                .maxAge(0)
-                .path("/")
-                .build();
-
         return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
-                .header(HttpHeaders.SET_COOKIE, deleteCookie.toString())
+                .header(HttpHeaders.SET_COOKIE, refreshCookies.clear())
                 .body(AuthResponse.builder()
                         .message("Требуется повторный вход")
                         .build());
