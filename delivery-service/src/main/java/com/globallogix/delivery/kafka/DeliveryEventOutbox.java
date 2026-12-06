@@ -21,6 +21,7 @@ import java.time.Instant;
 public class DeliveryEventOutbox implements EventPublisher {
     private final DeliveryOutboxRepository outbox;
     private final ObjectMapper objectMapper;
+    private final DeliveryOutboxTracing tracing;
 
     @Override
     public void enqueueDeliveryCreated(Delivery delivery) {
@@ -58,7 +59,8 @@ public class DeliveryEventOutbox implements EventPublisher {
 
         try {
             String payload = objectMapper.writeValueAsString(event);
-            outbox.save(new DeliveryOutboxEvent(delivery.getId(), topic, payload, Instant.now()));
+            outbox.save(new DeliveryOutboxEvent(
+                    delivery.getId(), topic, payload, tracing.captureTraceparent(), Instant.now()));
         } catch (JsonProcessingException failure) {
             throw new UncheckedIOException("Could not serialize delivery event " + eventType, failure);
         }

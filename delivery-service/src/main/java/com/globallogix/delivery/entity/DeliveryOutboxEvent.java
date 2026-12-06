@@ -30,13 +30,17 @@ public class DeliveryOutboxEvent {
     @Column(nullable = false, columnDefinition = "text")
     private String payload;
 
+    @Column(columnDefinition = "text")
+    private String traceparent;
+
     @Column(name = "next_attempt_at", nullable = false)
     private Instant nextAttemptAt;
 
-    public DeliveryOutboxEvent(Long deliveryId, String topic, String payload, Instant nextAttemptAt) {
+    public DeliveryOutboxEvent(Long deliveryId, String topic, String payload, String traceparent, Instant nextAttemptAt) {
         this.deliveryId = deliveryId;
         this.topic = topic;
         this.payload = payload;
+        this.traceparent = traceparent;
         this.nextAttemptAt = nextAttemptAt;
     }
 

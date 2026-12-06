@@ -3,6 +3,7 @@ package com.globallogix.delivery.kafka;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.globallogix.delivery.kafka.events.DeliveryEventDto;
+import io.micrometer.observation.ObservationRegistry;
 import org.apache.kafka.clients.producer.ProducerConfig;
 import org.apache.kafka.common.serialization.StringSerializer;
 import org.springframework.context.annotation.Bean;
@@ -39,9 +40,13 @@ public class KafkaProducerConfig {
 
     @Bean
     public KafkaTemplate<String, DeliveryEventDto> kafkaTemplate(
-            ProducerFactory<String, DeliveryEventDto> producerFactory
+            ProducerFactory<String, DeliveryEventDto> producerFactory,
+            ObservationRegistry observationRegistry
     ) {
-        return new KafkaTemplate<>(producerFactory);
+        KafkaTemplate<String, DeliveryEventDto> template = new KafkaTemplate<>(producerFactory);
+        template.setObservationRegistry(observationRegistry);
+        template.setObservationEnabled(true);
+        return template;
     }
 
 }

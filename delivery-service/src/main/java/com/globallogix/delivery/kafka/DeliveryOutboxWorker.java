@@ -5,6 +5,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.globallogix.delivery.entity.DeliveryOutboxEvent;
 import com.globallogix.delivery.kafka.events.DeliveryEventDto;
 import com.globallogix.delivery.repository.DeliveryOutboxRepository;
+import io.micrometer.tracing.Span;
+import io.micrometer.tracing.Tracer;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.kafka.core.KafkaTemplate;
@@ -26,6 +28,8 @@ public class DeliveryOutboxWorker {
     private final DeliveryOutboxRepository outbox;
     private final ObjectMapper objectMapper;
     private final KafkaTemplate<String, DeliveryEventDto> kafkaTemplate;
+    private final DeliveryOutboxTracing tracing;
+    private final Tracer tracer;
 
     @Scheduled(fixedDelayString = "${delivery.outbox.poll-interval-ms:1000}",
             initialDelayString = "${delivery.outbox.poll-interval-ms:1000}")
@@ -36,14 +40,25 @@ public class DeliveryOutboxWorker {
             return;
         }
 
+        Span span = tracing.startPublishSpan(pending.getTraceparent());
+        try (Tracer.SpanInScope ignored = tracer.withSpan(span)) {
+            publish(pending, span);
+        } finally {
+            span.end();
+        }
+    }
+
+    private void publish(DeliveryOutboxEvent pending, Span span) {
         try {
             DeliveryEventDto event = objectMapper.readValue(pending.getPayload(), DeliveryEventDto.class);
             kafkaTemplate.send(pending.getTopic(), pending.getDeliveryId().toString(), event)
                     .get(10, TimeUnit.SECONDS);
         } catch (InterruptedException interrupted) {
+            span.tag("error.type", interrupted.getClass().getSimpleName());
             Thread.currentThread().interrupt();
             return;
         } catch (JsonProcessingException | ExecutionException | TimeoutException | RuntimeException failure) {
+            span.tag("error.type", failure.getClass().getSimpleName());
             Instant nextAttempt = Instant.now().plusSeconds(RETRY_DELAY_SECONDS);
             pending.retryAt(nextAttempt);
             log.warn("Delivery event will be retried: eventId={}, deliveryId={}, topic={}, nextAttempt={}",

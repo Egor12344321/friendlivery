@@ -3,6 +3,7 @@ package com.globallogix.kafka;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.globallogix.kafka.events.DeliveryEventDto;
 import com.globallogix.kafka.events.PaymentEventDto;
+import io.micrometer.observation.ObservationRegistry;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.common.serialization.StringDeserializer;
@@ -50,11 +51,14 @@ public class KafkaConsumerConfig {
 
     @Bean
     public ConcurrentKafkaListenerContainerFactory<String, DeliveryEventDto> kafkaListenerContainerFactory(
-            ConsumerFactory<String, DeliveryEventDto> consumerFactory
+            ConsumerFactory<String, DeliveryEventDto> consumerFactory,
+            ObservationRegistry observationRegistry
     ) {
         var containerFactory = new ConcurrentKafkaListenerContainerFactory<String, DeliveryEventDto>();
         containerFactory.setConcurrency(1);
         containerFactory.setConsumerFactory(consumerFactory);
+        containerFactory.getContainerProperties().setObservationRegistry(observationRegistry);
+        containerFactory.getContainerProperties().setObservationEnabled(true);
         return containerFactory;
     }
 
