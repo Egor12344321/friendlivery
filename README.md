@@ -89,6 +89,8 @@ Friendlivery позволяет связать две группы пользо�
 
 ### Запуск:
 
+Перед запуском задай `JWT_SECRET` в окружении или в локальном `.env` для Docker Compose. Используй случайный ключ размером не менее 32 байт. `auth-service` и `api-gateway` получают один и тот же ключ.
+
 ```bash
 mvn clean package
 docker-compose up -d

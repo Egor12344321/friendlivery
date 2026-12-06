@@ -12,6 +12,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
 import javax.crypto.SecretKey;
+import java.nio.charset.StandardCharsets;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
@@ -25,17 +26,20 @@ public class JwtUtil implements TokenService {
     private static final String ACCESS = "access";
     private static final String REFRESH = "refresh";
 
-    @Value("${jwt.secret}")
-    private String secret;
+    private final SecretKey signingKey;
+    private final long expiration;
+    private final long refreshExpiration;
 
-    @Value("${jwt.expiration}")
-    private long expiration;
-
-    @Value("${jwt.expiration.refresh}")
-    private long refreshExpiration;
-
-    private SecretKey getSigningKey() {
-        return Keys.hmacShaKeyFor(secret.getBytes());
+    public JwtUtil(@Value("${jwt.secret}") String secret,
+                   @Value("${jwt.expiration}") long expiration,
+                   @Value("${jwt.expiration.refresh}") long refreshExpiration) {
+        byte[] keyBytes = secret.getBytes(StandardCharsets.UTF_8);
+        if (!StringUtils.hasText(secret) || keyBytes.length < 32) {
+            throw new IllegalArgumentException("JWT_SECRET must contain at least 32 UTF-8 bytes");
+        }
+        this.signingKey = Keys.hmacShaKeyFor(keyBytes);
+        this.expiration = expiration;
+        this.refreshExpiration = refreshExpiration;
     }
 
     @Override
@@ -51,7 +55,7 @@ public class JwtUtil implements TokenService {
     private Optional<String> findSubject(String token, String expectedType) {
         try {
             Claims claims = Jwts.parserBuilder()
-                    .setSigningKey(getSigningKey())
+                    .setSigningKey(signingKey)
                     .build()
                     .parseClaimsJws(token)
                     .getBody();
@@ -82,7 +86,7 @@ public class JwtUtil implements TokenService {
                 .setSubject(userDetails.getUsername())
                 .setIssuedAt(new Date())
                 .setExpiration(new Date(System.currentTimeMillis() + expiration))
-                .signWith(getSigningKey(), SignatureAlgorithm.HS256)
+                .signWith(signingKey, SignatureAlgorithm.HS256)
                 .compact();
     }
 
@@ -94,7 +98,7 @@ public class JwtUtil implements TokenService {
                 .setSubject(userDetails.getUsername())
                 .setIssuedAt(new Date())
                 .setExpiration(new Date(System.currentTimeMillis() + refreshExpiration))
-                .signWith(getSigningKey(), SignatureAlgorithm.HS256)
+                .signWith(signingKey, SignatureAlgorithm.HS256)
                 .compact();
     }
 }

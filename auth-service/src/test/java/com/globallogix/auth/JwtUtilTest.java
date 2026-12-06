@@ -6,9 +6,7 @@ import com.globallogix.auth.security.JwtUtil;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.SignatureAlgorithm;
 import io.jsonwebtoken.security.Keys;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.test.util.ReflectionTestUtils;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
@@ -22,14 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class JwtUtilTest {
     private static final String TEST_KEY = "local-jwt-test-key-not-for-production";
     private static final String USERNAME = "test-user";
-    private final JwtUtil tokens = new JwtUtil();
-
-    @BeforeEach
-    void setUp() {
-        ReflectionTestUtils.setField(tokens, "secret", TEST_KEY);
-        ReflectionTestUtils.setField(tokens, "expiration", 60_000L);
-        ReflectionTestUtils.setField(tokens, "refreshExpiration", 120_000L);
-    }
+    private final JwtUtil tokens = new JwtUtil(TEST_KEY, 60_000L, 120_000L);
 
     @Test
     void acceptsEachTokenOnlyForItsPurpose() {
