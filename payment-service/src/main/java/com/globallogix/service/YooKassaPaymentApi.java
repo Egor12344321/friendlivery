@@ -5,6 +5,7 @@ import com.globallogix.dto.YooKassaPaymentResponse;
 import com.globallogix.dto.YooKassaRefundResponse;
 import io.github.resilience4j.circuitbreaker.annotation.CircuitBreaker;
 import io.github.resilience4j.ratelimiter.annotation.RateLimiter;
+import io.github.resilience4j.retry.annotation.Retry;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
@@ -13,6 +14,7 @@ import org.springframework.web.client.RestClient;
 import java.util.Map;
 
 @Component
+@Retry(name = "yookassa")
 public class YooKassaPaymentApi {
     private final RestClient restClient;
     private final String shopId;
