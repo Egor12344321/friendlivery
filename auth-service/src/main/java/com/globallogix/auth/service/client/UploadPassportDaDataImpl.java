@@ -18,8 +18,6 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.client.RestTemplate;
 
 import java.util.List;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.TimeoutException;
 
 
 @Slf4j
@@ -77,7 +75,7 @@ public class UploadPassportDaDataImpl implements UploadPassportService {
                     requestEntity,
                     DaDataResponse[].class);
         } catch (Exception e) {
-            log.error("Ошибка при вызове DaData: {}", e.getMessage(), e);
+            log.warn("Passport check request to DaData failed: errorType={}", e.getClass().getSimpleName());
             throw new InternalClientException("Ошибка соединения с сервисом проверки паспорта");
         }
     }
@@ -89,54 +87,46 @@ public class UploadPassportDaDataImpl implements UploadPassportService {
     private PassportVerificationResponse handleClientResponse(DaDataResponse response, String username) {
         Integer qc = response.qc();
 
+        if (qc == null) {
+            throw new InternalClientException("DaData не вернула результат проверки паспорта");
+        }
         return switch (qc) {
-            case 0 -> handleVerifiedPassport(response, username);
+            case 0 -> queuePassportForReview(response, username);
             case 10 -> handleInvalidPassport(response, username);
             case 1 -> new PassportVerificationResponse(false, "Неверный формат введенных данных");
             default -> handleUnknownStatus(response, username);
         };
     }
 
-    private PassportVerificationResponse handleVerifiedPassport(DaDataResponse response, String username) {
-        User user = userRepository.findByUsernameWithDocuments(username)
-                .orElseThrow(() -> new UsernameNotFoundException("Пользователь не найден: " + username));
-
-        user.setVerificationStatus(VerificationDocumentsStatus.VERIFIED);
-
-        UserDocuments documents = getOrCreateUserDocuments(user);
-        documents.setDocumentsVerificationStatus(VerificationDocumentsStatus.VERIFIED);
-        updatePassportData(response, documents);
-
-        log.info("Паспорт верифицирован для пользователя: {}", username);
-        return new PassportVerificationResponse(true, "Паспорт прошел верификацию");
+    private PassportVerificationResponse queuePassportForReview(DaDataResponse response, String username) {
+        updateApplication(response, username, VerificationDocumentsStatus.IN_PROCESS);
+        return new PassportVerificationResponse(true, "Паспорт действителен. Подтверждение личности выполняет администратор.");
     }
 
     private PassportVerificationResponse handleInvalidPassport(DaDataResponse response, String username) {
-        User user = userRepository.findByUsernameWithDocuments(username)
-                .orElseThrow(() -> new UsernameNotFoundException("Пользователь не найден: " + username));
-
-        user.setVerificationStatus(VerificationDocumentsStatus.CANCELLED);
-
-        UserDocuments documents = getOrCreateUserDocuments(user);
-        documents.setDocumentsVerificationStatus(VerificationDocumentsStatus.CANCELLED);
-        updatePassportData(response, documents);
-
-        log.warn("Недействительный паспорт для пользователя: {}", username);
-        return new PassportVerificationResponse(false, "Паспорт недействительный, данные дополнительно будут проверяться администраторами");
+        updateApplication(response, username, VerificationDocumentsStatus.CANCELLED);
+        return new PassportVerificationResponse(false, "Паспорт недействителен");
     }
 
     private PassportVerificationResponse handleUnknownStatus(DaDataResponse response, String username) {
-        User user = userRepository.findByUsernameWithDocuments(username)
-                .orElseThrow(() -> new UsernameNotFoundException("Пользователь не найден: " + username));
+        updateApplication(response, username, VerificationDocumentsStatus.NOT_VERIFIED);
+        return new PassportVerificationResponse(false, "Паспорт не прошел верификацию");
+    }
 
-        user.setVerificationStatus(VerificationDocumentsStatus.NOT_VERIFIED);
+    private void updateApplication(DaDataResponse response, String username, VerificationDocumentsStatus status) {
+        User user = userRepository.findForKycByUsername(username)
+                .orElseThrow(() -> new UsernameNotFoundException("Пользователь не найден: " + username));
+        if (user.getVerificationStatus() == VerificationDocumentsStatus.VERIFIED) {
+            log.debug("Passport check left an approved KYC application unchanged: userId={}", user.getId());
+            return;
+        }
 
         UserDocuments documents = getOrCreateUserDocuments(user);
-        documents.setDocumentsVerificationStatus(VerificationDocumentsStatus.NOT_VERIFIED);
+        user.setVerificationStatus(status);
+        documents.setDocumentsVerificationStatus(status);
         updatePassportData(response, documents);
-
-        log.warn("Неизвестный статус паспорта для пользователя: {}", username);
-        return new PassportVerificationResponse(false, "Паспорт не прошел верификацию");
+        userDocumentRepository.save(documents);
+        log.info("Passport check updated KYC application: userId={}, status={}", user.getId(), status);
     }
 
     private UserDocuments getOrCreateUserDocuments(User user) {

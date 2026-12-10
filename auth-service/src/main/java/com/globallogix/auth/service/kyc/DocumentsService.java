@@ -26,21 +26,22 @@ public class DocumentsService implements DocumentOperations {
     @Override
     public DocumentVerificationResponse uploadDocuments(DocumentVerificationRequest request, String username){
         log.info("KYC-SERVICE: Starting uploading documents");
-        User user = userRepository.findByUsername(username)
+        User user = userRepository.findForKycByUsername(username)
                 .orElseThrow(() -> new UserNotFoundException("Пользователь для загрузки документов не найден"));
-        UserDocuments userDocuments = mapFromRequestToEntity(request, user);
-        UserDocuments saved_documents = userDocumentRepository.save(userDocuments);
-        log.info("KYC-SERVICE: documents saved to db");
-        return DocumentVerificationResponse.mapFromEntityToResponseSuccess(saved_documents);
-    }
-
-
-    private UserDocuments mapFromRequestToEntity(DocumentVerificationRequest request, User user){
-        return UserDocuments.builder()
-                .documentsVerificationStatus(VerificationDocumentsStatus.IN_PROCESS)
-                .linkToPhoto(request.documentPageUrl())
-                .linkToSelfie(request.photoWithPassportUrl())
-                .user(user)
-                .build();
+        if (user.getVerificationStatus() == VerificationDocumentsStatus.VERIFIED) {
+            throw new IllegalStateException("Личность уже подтверждена");
+        }
+        UserDocuments documents = user.getDocuments();
+        if (documents == null) {
+            documents = UserDocuments.builder().user(user).build();
+            user.setDocuments(documents);
+        }
+        documents.setLinkToPhoto(request.documentPageUrl());
+        documents.setLinkToSelfie(request.photoWithPassportUrl());
+        documents.setDocumentsVerificationStatus(VerificationDocumentsStatus.IN_PROCESS);
+        user.setVerificationStatus(VerificationDocumentsStatus.IN_PROCESS);
+        UserDocuments savedDocuments = userDocumentRepository.save(documents);
+        log.info("KYC documents submitted: userId={}", user.getId());
+        return DocumentVerificationResponse.mapFromEntityToResponseSuccess(savedDocuments);
     }
 }
