@@ -2,6 +2,7 @@ package com.globallogix.kafka;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.globallogix.kafka.events.PaymentEventDto;
+import io.micrometer.observation.ObservationRegistry;
 import org.apache.kafka.clients.producer.ProducerConfig;
 import org.apache.kafka.common.serialization.ByteArraySerializer;
 import org.apache.kafka.common.serialization.Serializer;
@@ -44,9 +45,12 @@ public class KafkaProducerConfig {
 
     @Bean
     public KafkaTemplate<String, Object> kafkaTemplate(
-            ProducerFactory<String, Object> producerFactory
+            ProducerFactory<String, Object> producerFactory, ObservationRegistry observationRegistry
     ) {
-        return new KafkaTemplate<>(producerFactory);
+        KafkaTemplate<String, Object> template = new KafkaTemplate<>(producerFactory);
+        template.setObservationRegistry(observationRegistry);
+        template.setObservationEnabled(true);
+        return template;
     }
 
 }

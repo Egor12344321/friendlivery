@@ -88,12 +88,15 @@ public class KafkaConsumerConfig {
 
     @Bean
     public ConcurrentKafkaListenerContainerFactory<String, PaymentEventDto> paymentKafkaListenerContainerFactory(
-            ConsumerFactory<String, PaymentEventDto> consumerFactory
+            ConsumerFactory<String, PaymentEventDto> consumerFactory,
+            ObservationRegistry observationRegistry
     ) {
         log.info("Creating PAYMENT container factory");
         var containerFactory = new ConcurrentKafkaListenerContainerFactory<String, PaymentEventDto>();
         containerFactory.setConcurrency(1);
         containerFactory.setConsumerFactory(consumerFactory);
+        containerFactory.getContainerProperties().setObservationRegistry(observationRegistry);
+        containerFactory.getContainerProperties().setObservationEnabled(true);
         return containerFactory;
     }
 }

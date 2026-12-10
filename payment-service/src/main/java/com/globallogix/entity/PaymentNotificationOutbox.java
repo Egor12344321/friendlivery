@@ -31,6 +31,9 @@ public class PaymentNotificationOutbox {
     @Column(nullable = false)
     private String confirmationUrl;
 
+    @Column(columnDefinition = "text")
+    private String traceparent;
+
     @Setter
     @Column(nullable = false)
     private Instant nextAttemptAt;
@@ -39,9 +42,15 @@ public class PaymentNotificationOutbox {
     private Instant publishedAt;
 
     public PaymentNotificationOutbox(Long deliveryId, Long senderId, String confirmationUrl, Instant nextAttemptAt) {
+        this(deliveryId, senderId, confirmationUrl, null, nextAttemptAt);
+    }
+
+    public PaymentNotificationOutbox(Long deliveryId, Long senderId, String confirmationUrl,
+                                     String traceparent, Instant nextAttemptAt) {
         this.deliveryId = deliveryId;
         this.senderId = senderId;
         this.confirmationUrl = confirmationUrl;
+        this.traceparent = traceparent;
         this.nextAttemptAt = nextAttemptAt;
     }
 }

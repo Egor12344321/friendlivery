@@ -8,14 +8,19 @@ import com.globallogix.repository.PaymentRepository;
 import com.globallogix.service.PaymentNotificationPublisher;
 import com.globallogix.service.PaymentNotificationOutboxWorker;
 import com.globallogix.service.PaymentOperations;
+import com.globallogix.service.PaymentOutboxTracing;
 import com.globallogix.service.PaymentProvider;
 import com.globallogix.service.PaymentRefundWorker;
 import com.globallogix.service.PaymentService;
+import com.globallogix.service.PaymentTransactions;
+import io.micrometer.tracing.Tracer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase;
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -50,9 +55,17 @@ import static org.mockito.Mockito.when;
         "payment.refund.poll-interval-ms=3600000"
 })
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
-@Import({PaymentService.class, PaymentNotificationOutboxWorker.class, PaymentRefundWorker.class})
+@Import({PaymentService.class, PaymentNotificationOutboxWorker.class, PaymentRefundWorker.class,
+        PaymentTransactions.class, PaymentOutboxTracing.class, ConcurrentPaymentCreationTest.TracingConfig.class})
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 class ConcurrentPaymentCreationTest {
+    @TestConfiguration(proxyBeanMethods = false)
+    static class TracingConfig {
+        @Bean
+        Tracer tracer() {
+            return Tracer.NOOP;
+        }
+    }
 
     @Autowired
     private PaymentOperations service;
@@ -165,11 +178,11 @@ class ConcurrentPaymentCreationTest {
                 .thenReturn(new PaymentProvider.Refund("refund-42", PaymentStatus.REFUNDED));
 
         try {
-            assertThrows(IllegalStateException.class, () -> service.refundFunds(deliveryId, amount));
+            assertThrows(IllegalStateException.class, () -> service.refundFunds(deliveryId, 7L, amount));
             assertEquals(PaymentStatus.CAPTURED, payments.findById(payment.getId()).orElseThrow().getStatus());
 
-            service.refundFunds(deliveryId, amount);
-            service.refundFunds(deliveryId, amount);
+            service.refundFunds(deliveryId, 7L, amount);
+            service.refundFunds(deliveryId, 7L, amount);
 
             assertEquals(PaymentStatus.REFUNDED, payments.findById(payment.getId()).orElseThrow().getStatus());
             verify(provider, times(2)).refundPayment(operationKey, "external-42", amount);
@@ -189,7 +202,7 @@ class ConcurrentPaymentCreationTest {
         when(provider.getRefundStatus("refund-42", "external-42", amount)).thenReturn(PaymentStatus.REFUNDED);
 
         try {
-            service.refundFunds(deliveryId, amount);
+            service.refundFunds(deliveryId, 7L, amount);
             var pending = payments.findById(payment.getId()).orElseThrow();
             assertEquals(PaymentStatus.REFUND_PENDING, pending.getStatus());
             assertEquals("refund-42", pending.getExternalRefundId());
@@ -202,6 +215,25 @@ class ConcurrentPaymentCreationTest {
             assertNull(completed.getNextRefundCheckAt());
         } finally {
             payments.deleteById(payment.getId());
+        }
+    }
+
+    @Test
+    void cancellationBeforeCreationPreventsAProviderCall() {
+        long deliveryId = ThreadLocalRandom.current().nextLong(1, Long.MAX_VALUE);
+        var amount = new BigDecimal("350.00");
+
+        try {
+            service.refundFunds(deliveryId, 7L, amount);
+            service.createPayment(deliveryId, 7L, amount);
+
+            var payment = payments.findByDeliveryId(deliveryId).orElseThrow();
+            assertEquals(PaymentStatus.CANCELLED, payment.getStatus());
+            assertNull(payment.getExternalId());
+            assertTrue(outbox.findByDeliveryId(deliveryId).isEmpty());
+            verifyNoInteractions(provider);
+        } finally {
+            payments.findByDeliveryId(deliveryId).ifPresent(payments::delete);
         }
     }
 

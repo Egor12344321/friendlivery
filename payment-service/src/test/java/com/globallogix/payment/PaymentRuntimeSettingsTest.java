@@ -7,6 +7,9 @@ import com.globallogix.kafka.KafkaConsumerConfig;
 import com.globallogix.repository.PaymentNotificationOutboxRepository;
 import com.globallogix.service.PaymentNotificationOutboxWorker;
 import com.globallogix.service.PaymentNotificationPublisher;
+import com.globallogix.service.PaymentOutboxTracing;
+import io.micrometer.observation.ObservationRegistry;
+import io.micrometer.tracing.Tracer;
 import org.apache.kafka.clients.consumer.Consumer;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.producer.ProducerRecord;
@@ -46,7 +49,8 @@ class PaymentRuntimeSettingsTest {
                 .when(publisher).publishPaymentLink(7L, "https://example.test/confirm", 42L);
 
         runner.withPropertyValues("payment.outbox.retry-delay-seconds=42")
-                .withUserConfiguration(PaymentNotificationOutboxWorker.class)
+                .withUserConfiguration(PaymentNotificationOutboxWorker.class, PaymentOutboxTracing.class)
+                .withBean(Tracer.class, () -> Tracer.NOOP)
                 .withBean(PaymentNotificationOutboxRepository.class, () -> outbox)
                 .withBean(PaymentNotificationPublisher.class, () -> publisher)
                 .run(context -> {
@@ -73,6 +77,7 @@ class PaymentRuntimeSettingsTest {
                 .withBean(KafkaTemplate.class, () -> kafkaTemplate)
                 .withBean(ObjectMapper.class)
                 .withBean(KafkaProperties.class)
+                .withBean(ObservationRegistry.class, ObservationRegistry::create)
                 .run(context -> {
                     var handler = context.getBean(DefaultErrorHandler.class);
                     var event = new ConsumerRecord<>("delivery.completed", 0, 0, "42", new DeliveryEventDto());

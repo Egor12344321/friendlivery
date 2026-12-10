@@ -1,6 +1,7 @@
 package com.globallogix.kafka;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.micrometer.observation.ObservationRegistry;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.kafka.clients.admin.NewTopic;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
@@ -57,12 +58,15 @@ public class KafkaConsumerConfig {
 
     @Bean
     public ConcurrentKafkaListenerContainerFactory<String, DeliveryEventDto> kafkaListenerContainerFactory(
-            ConsumerFactory<String, DeliveryEventDto> consumerFactory, DefaultErrorHandler paymentErrorHandler
+            ConsumerFactory<String, DeliveryEventDto> consumerFactory, DefaultErrorHandler paymentErrorHandler,
+            ObservationRegistry observationRegistry
     ) {
         var containerFactory = new ConcurrentKafkaListenerContainerFactory<String, DeliveryEventDto>();
         containerFactory.setConcurrency(1);
         containerFactory.setConsumerFactory(consumerFactory);
         containerFactory.getContainerProperties().setAckMode(ContainerProperties.AckMode.RECORD);
+        containerFactory.getContainerProperties().setObservationRegistry(observationRegistry);
+        containerFactory.getContainerProperties().setObservationEnabled(true);
         containerFactory.setCommonErrorHandler(paymentErrorHandler);
         return containerFactory;
     }

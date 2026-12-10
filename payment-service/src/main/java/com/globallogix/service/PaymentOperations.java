@@ -9,5 +9,5 @@ public interface PaymentOperations {
 
     void captureFunds(Long deliveryId, Long courierId, BigDecimal amount);
 
-    void refundFunds(Long deliveryId, BigDecimal amount);
+    void refundFunds(Long deliveryId, Long senderId, BigDecimal amount);
 }

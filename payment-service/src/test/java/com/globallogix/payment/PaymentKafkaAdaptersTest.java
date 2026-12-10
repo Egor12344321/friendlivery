@@ -49,7 +49,7 @@ class PaymentKafkaAdaptersTest {
 
         verify(payments).createPayment(42L, 7L, amount);
         verify(payments).captureFunds(42L, 15L, amount);
-        verify(payments).refundFunds(42L, amount);
+        verify(payments).refundFunds(42L, 7L, amount);
     }
 
     @Test

@@ -2,6 +2,8 @@ package com.globallogix.service;
 
 import com.globallogix.entity.PaymentNotificationOutbox;
 import com.globallogix.repository.PaymentNotificationOutboxRepository;
+import io.micrometer.tracing.Span;
+import io.micrometer.tracing.Tracer;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -15,13 +17,19 @@ import java.time.Instant;
 public class PaymentNotificationOutboxWorker {
     private final PaymentNotificationOutboxRepository outbox;
     private final PaymentNotificationPublisher publisher;
+    private final PaymentOutboxTracing tracing;
+    private final Tracer tracer;
     private final long retryDelaySeconds;
 
     public PaymentNotificationOutboxWorker(PaymentNotificationOutboxRepository outbox,
                                            PaymentNotificationPublisher publisher,
+                                           PaymentOutboxTracing tracing,
+                                           Tracer tracer,
                                            @Value("${payment.outbox.retry-delay-seconds}") long retryDelaySeconds) {
         this.outbox = outbox;
         this.publisher = publisher;
+        this.tracing = tracing;
+        this.tracer = tracer;
         this.retryDelaySeconds = retryDelaySeconds;
     }
 
@@ -34,10 +42,20 @@ public class PaymentNotificationOutboxWorker {
             return;
         }
 
+        Span span = tracing.startPublishSpan(notification.getTraceparent());
+        try (Tracer.SpanInScope ignored = tracer.withSpan(span)) {
+            publish(notification, span);
+        } finally {
+            span.end();
+        }
+    }
+
+    private void publish(PaymentNotificationOutbox notification, Span span) {
         try {
             publisher.publishPaymentLink(notification.getSenderId(), notification.getConfirmationUrl(),
                     notification.getDeliveryId());
         } catch (RuntimeException failure) {
+            span.tag("error.type", failure.getClass().getSimpleName());
             Instant nextAttemptAt = Instant.now().plusSeconds(retryDelaySeconds);
             notification.setNextAttemptAt(nextAttemptAt);
             log.warn("Payment notification will be retried: deliveryId={}, nextAttemptAt={}",

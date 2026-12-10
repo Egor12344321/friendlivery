@@ -6,6 +6,8 @@ import com.globallogix.repository.PaymentNotificationOutboxRepository;
 import com.globallogix.repository.PaymentRepository;
 import com.globallogix.service.PaymentRefundWorker;
 import com.globallogix.service.PaymentService;
+import com.globallogix.service.PaymentOutboxTracing;
+import com.globallogix.service.PaymentTransactions;
 import com.globallogix.service.YokassaClient;
 import com.globallogix.service.YooKassaPaymentApi;
 import org.junit.jupiter.api.BeforeEach;
@@ -15,8 +17,6 @@ import org.springframework.http.MediaType;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.test.web.client.ResponseActions;
 import org.springframework.test.web.client.ResponseCreator;
-import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.support.SimpleTransactionStatus;
 import org.springframework.web.client.RestClient;
 
 import java.math.BigDecimal;
@@ -30,6 +30,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.any;
+import static org.mockito.Mockito.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.content;
@@ -52,9 +53,9 @@ class YokassaRefundTest {
         server = MockRestServiceServer.bindTo(builder).build();
         var api = new YooKassaPaymentApi(builder, "shop", "secret", "https://api.yookassa.ru");
         var client = new YokassaClient(api, "https://example.test/return");
-        var transactionManager = mock(PlatformTransactionManager.class);
-        when(transactionManager.getTransaction(any())).thenAnswer(invocation -> new SimpleTransactionStatus());
-        service = new PaymentService(client, repository, mock(PaymentNotificationOutboxRepository.class), transactionManager);
+        var transactions = new PaymentTransactions(client, repository, mock(PaymentNotificationOutboxRepository.class),
+                mock(PaymentOutboxTracing.class));
+        service = new PaymentService(client, repository, transactions);
         refundWorker = new PaymentRefundWorker(repository, client, 30);
     }
 
@@ -70,7 +71,7 @@ class YokassaRefundTest {
                         {"id":"external-42","status":"canceled"}
                         """, MediaType.APPLICATION_JSON));
 
-        service.refundFunds(42L, BigDecimal.TEN);
+        service.refundFunds(42L, 7L, BigDecimal.TEN);
 
         assertEquals(PaymentStatus.CANCELLED, payment.getStatus());
         server.verify();
@@ -81,7 +82,7 @@ class YokassaRefundTest {
         var payment = localPayment(PaymentStatus.PENDING);
         expectStatus("canceled");
 
-        service.refundFunds(42L, BigDecimal.TEN);
+        service.refundFunds(42L, 7L, BigDecimal.TEN);
 
         assertEquals(PaymentStatus.CANCELLED, payment.getStatus());
         server.verify();
@@ -92,7 +93,7 @@ class YokassaRefundTest {
         var payment = localPayment(PaymentStatus.PENDING);
         expectStatus("pending");
 
-        assertThrows(IllegalStateException.class, () -> service.refundFunds(42L, BigDecimal.TEN));
+        assertThrows(IllegalStateException.class, () -> service.refundFunds(42L, 7L, BigDecimal.TEN));
 
         assertEquals(PaymentStatus.PENDING, payment.getStatus());
         server.verify();
@@ -104,7 +105,7 @@ class YokassaRefundTest {
         expectStatus("succeeded");
         expectRefund("succeeded");
 
-        service.refundFunds(42L, BigDecimal.TEN);
+        service.refundFunds(42L, 7L, BigDecimal.TEN);
 
         assertEquals(PaymentStatus.REFUNDED, payment.getStatus());
         server.verify();
@@ -117,12 +118,12 @@ class YokassaRefundTest {
         expectRefundLookup().andRespond(refundResponse("succeeded"));
         when(repository.findNextPendingRefund(any())).thenReturn(Optional.of(payment));
 
-        service.refundFunds(42L, BigDecimal.TEN);
+        service.refundFunds(42L, 7L, BigDecimal.TEN);
         assertEquals(PaymentStatus.REFUND_PENDING, payment.getStatus());
         assertEquals("refund-42", payment.getExternalRefundId());
         assertNotNull(payment.getNextRefundCheckAt());
 
-        service.refundFunds(42L, BigDecimal.TEN);
+        service.refundFunds(42L, 7L, BigDecimal.TEN);
         refundWorker.checkNext();
 
         assertEquals(PaymentStatus.REFUNDED, payment.getStatus());
@@ -137,9 +138,9 @@ class YokassaRefundTest {
         expectRefundLookup().andRespond(refundResponse("canceled"));
         when(repository.findNextPendingRefund(any())).thenReturn(Optional.of(payment));
 
-        service.refundFunds(42L, BigDecimal.TEN);
+        service.refundFunds(42L, 7L, BigDecimal.TEN);
         refundWorker.checkNext();
-        service.refundFunds(42L, BigDecimal.TEN);
+        service.refundFunds(42L, 7L, BigDecimal.TEN);
 
         assertEquals(PaymentStatus.REFUND_FAILED, payment.getStatus());
         assertNull(payment.getNextRefundCheckAt());
@@ -153,7 +154,7 @@ class YokassaRefundTest {
         expectRefundLookup().andRespond(withServerError());
         when(repository.findNextPendingRefund(any())).thenReturn(Optional.of(payment));
 
-        service.refundFunds(42L, BigDecimal.TEN);
+        service.refundFunds(42L, 7L, BigDecimal.TEN);
         Instant before = Instant.now();
         refundWorker.checkNext();
 
@@ -166,20 +167,23 @@ class YokassaRefundTest {
     void rejectsRefundForADifferentAmount() {
         var payment = localPayment(PaymentStatus.CAPTURED);
 
-        assertThrows(IllegalArgumentException.class, () -> service.refundFunds(42L, BigDecimal.ONE));
+        assertThrows(IllegalArgumentException.class, () -> service.refundFunds(42L, 7L, BigDecimal.ONE));
 
         assertEquals(PaymentStatus.CAPTURED, payment.getStatus());
     }
 
     @Test
     void acceptsCancellationBeforePaymentCreation() {
-        assertDoesNotThrow(() -> service.refundFunds(42L, BigDecimal.TEN));
+        when(repository.insertIfMissing(any(), eq(42L),
+                eq(7L), eq(BigDecimal.TEN),
+                eq("CANCELLED"))).thenReturn(1);
+        assertDoesNotThrow(() -> service.refundFunds(42L, 7L, BigDecimal.TEN));
     }
 
     private Payment localPayment(PaymentStatus status) {
         var payment = Payment.builder().deliveryId(42L).externalId("external-42")
                 .amount(BigDecimal.TEN).status(status).build();
-        when(repository.findByDeliveryId(42L)).thenReturn(Optional.of(payment));
+        when(repository.findByDeliveryIdForUpdate(42L)).thenReturn(Optional.of(payment));
         return payment;
     }
 

@@ -3,6 +3,7 @@ package com.globallogix.payment;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.globallogix.kafka.DeliveryEventDto;
 import com.globallogix.kafka.KafkaConsumerConfig;
+import io.micrometer.observation.ObservationRegistry;
 import org.apache.kafka.clients.consumer.Consumer;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
@@ -49,7 +50,7 @@ class PaymentKafkaErrorHandlerTest {
     void commitsByRecordWithConsumerAutoCommitDisabled() {
         var consumerFactory = configuration.consumerFactory(new ObjectMapper(), new KafkaProperties());
         var factory = configuration.kafkaListenerContainerFactory(consumerFactory,
-                configuration.paymentErrorHandler(kafkaTemplate, 1000, 2));
+                configuration.paymentErrorHandler(kafkaTemplate, 1000, 2), ObservationRegistry.NOOP);
 
         assertThat(consumerFactory.getConfigurationProperties())
                 .containsEntry(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, false);

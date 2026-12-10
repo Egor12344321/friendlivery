@@ -31,6 +31,6 @@ public class PaymentKafkaListener {
     public void handleDeliveryCancelled(ConsumerRecord<String, DeliveryEventDto> record) {
         DeliveryEventDto event = record.value();
         log.debug("Handling payment cancellation or refund: deliveryId={}", event.getDeliveryId());
-        paymentService.refundFunds(event.getDeliveryId(), event.getPrice());
+        paymentService.refundFunds(event.getDeliveryId(), event.getSenderId(), event.getPrice());
     }
 }
