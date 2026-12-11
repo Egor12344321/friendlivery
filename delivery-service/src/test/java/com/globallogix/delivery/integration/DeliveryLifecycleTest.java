@@ -3,7 +3,7 @@ package com.globallogix.delivery.integration;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.globallogix.delivery.aop.GeoAspect;
 import com.globallogix.delivery.client.IpLocationLookup;
-import com.globallogix.delivery.client.PaymentHoldClient;
+import com.globallogix.delivery.client.PickupPaymentClient;
 import com.globallogix.delivery.config.GeoAuditConfig;
 import com.globallogix.delivery.config.ObjectMapperConfiguration;
 import com.globallogix.delivery.controller.DeliveryController;
@@ -41,7 +41,9 @@ import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabas
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.ComponentScan;
 import org.springframework.context.annotation.EnableAspectJAutoProxy;
+import org.springframework.context.annotation.FilterType;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -118,7 +120,7 @@ class DeliveryLifecycleTest {
     @Autowired private DeliveryUpdates deliveryUpdates;
 
     @MockitoBean private IpLocationLookup ipApiClient;
-    @MockitoBean private PaymentHoldClient paymentHoldClient;
+    @MockitoBean private PickupPaymentClient pickupPaymentClient;
 
     @DynamicPropertySource
     static void configureDialect(DynamicPropertyRegistry properties) {
@@ -182,7 +184,7 @@ class DeliveryLifecycleTest {
                 .andReturn().getResponse().getContentAsByteArray());
         String currentToken = readQrToken(requestHandoverQr(deliveryId, SENDER_ID)
                 .andReturn().getResponse().getContentAsByteArray());
-        when(paymentHoldClient.hasActiveHold(deliveryId)).thenReturn(true);
+        when(pickupPaymentClient.captureForPickup(deliveryId, COURIER_ID)).thenReturn(PickupPaymentClient.Result.CAPTURED);
 
         scanHandoverQr(deliveryId, replacedToken).andExpect(status().isBadRequest());
         scanHandoverQr(deliveryId, currentToken).andExpect(status().isOk());
@@ -192,10 +194,10 @@ class DeliveryLifecycleTest {
         assertThat(accepted.getHandoverTokenExpiresAt()).isNull();
         assertThat(accepted.getCourierAcceptedAt()).isNotNull();
 
-        scanHandoverQr(deliveryId, currentToken).andExpect(status().isBadRequest());
+        scanHandoverQr(deliveryId, currentToken).andExpect(status().isOk());
         assertThat(repository.findById(deliveryId).orElseThrow().getCourierAcceptedAt())
                 .isEqualTo(accepted.getCourierAcceptedAt());
-        verify(paymentHoldClient).hasActiveHold(deliveryId);
+        verify(pickupPaymentClient).captureForPickup(deliveryId, COURIER_ID);
     }
 
     @Test
@@ -207,7 +209,7 @@ class DeliveryLifecycleTest {
                 .andExpect(jsonPath("$.detailedMessage").value("Request body could not be read"));
 
         assertThat(repository.findById(deliveryId).orElseThrow().getStatus()).isEqualTo(DeliveryStatus.PICKUP_PENDING);
-        verifyNoInteractions(paymentHoldClient);
+        verifyNoInteractions(pickupPaymentClient);
     }
 
     @ParameterizedTest
@@ -221,7 +223,7 @@ class DeliveryLifecycleTest {
                 .andExpect(jsonPath("$.detailedMessage").value("Validation failed for token"));
 
         assertThat(repository.findById(deliveryId).orElseThrow().getStatus()).isEqualTo(DeliveryStatus.PICKUP_PENDING);
-        verifyNoInteractions(paymentHoldClient);
+        verifyNoInteractions(pickupPaymentClient);
     }
 
     @Test
@@ -235,7 +237,7 @@ class DeliveryLifecycleTest {
                 .andExpect(status().isBadRequest()).andReturn();
 
         assertThat(result.getResponse().getContentAsString()).doesNotContain(secret);
-        verifyNoInteractions(paymentHoldClient);
+        verifyNoInteractions(pickupPaymentClient);
     }
 
     private String readQrToken(byte[] png) throws Exception {
@@ -379,7 +381,15 @@ class DeliveryLifecycleTest {
 
     @TestConfiguration(proxyBeanMethods = false)
     @EnableAspectJAutoProxy
+    @ComponentScan(basePackageClasses = DeliveryEventOutbox.class, useDefaultFilters = false,
+            includeFilters = @ComponentScan.Filter(type = FilterType.REGEX,
+                    pattern = "com\\.globallogix\\.delivery\\.kafka\\.DeliveryOutboxTracing"))
     static class TestConfig {
+        @Bean
+        io.micrometer.tracing.Tracer tracer() {
+            return io.micrometer.tracing.Tracer.NOOP;
+        }
+
         @Bean
         DeliveryUpdates deliveryUpdates() {
             return new DeliveryUpdates();

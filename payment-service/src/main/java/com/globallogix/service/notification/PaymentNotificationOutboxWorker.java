@@ -1,4 +1,4 @@
-package com.globallogix.service;
+package com.globallogix.service.notification;
 
 import com.globallogix.entity.PaymentNotificationOutbox;
 import com.globallogix.repository.PaymentNotificationOutboxRepository;

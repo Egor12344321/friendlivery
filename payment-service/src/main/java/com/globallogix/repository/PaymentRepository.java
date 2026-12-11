@@ -26,6 +26,14 @@ public interface PaymentRepository extends JpaRepository<Payment, Long> {
             """, nativeQuery = true)
     Optional<Payment> findNextPendingRefund(@Param("now") Instant now);
 
+    @Query(value = """
+            SELECT * FROM payments
+            WHERE status = 'CANCELLATION_PENDING' AND next_cancellation_check_at <= :now
+            ORDER BY next_cancellation_check_at, id
+            LIMIT 1 FOR UPDATE SKIP LOCKED
+            """, nativeQuery = true)
+    Optional<Payment> findNextPendingCancellation(@Param("now") Instant now);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT p FROM Payment p WHERE p.deliveryId = :deliveryId")
     Optional<Payment> findByDeliveryIdForUpdate(@Param("deliveryId") Long deliveryId);

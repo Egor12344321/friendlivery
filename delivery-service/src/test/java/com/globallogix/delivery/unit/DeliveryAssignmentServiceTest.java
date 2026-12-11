@@ -1,6 +1,6 @@
 package com.globallogix.delivery.unit;
 
-import com.globallogix.delivery.client.PaymentHoldClient;
+import com.globallogix.delivery.client.PickupPaymentClient;
 import com.globallogix.delivery.dto.response.DeliveryResponse;
 import com.globallogix.delivery.entity.Delivery;
 import com.globallogix.delivery.entity.DeliveryStatus;
@@ -36,7 +36,7 @@ class DeliveryAssignmentServiceTest {
     private EventPublisher eventPublisher;
 
     @Mock
-    private PaymentHoldClient paymentHoldClient;
+    private PickupPaymentClient pickupPaymentClient;
 
     @Spy
     private HandoverTokens handoverTokens = new HandoverTokens();
@@ -121,6 +121,19 @@ class DeliveryAssignmentServiceTest {
     }
 
     @Test
+    void senderCanCancelAfterPaymentLinkWasRequestedBeforePickup() {
+        Long deliveryId = 1L;
+        Long senderId = 123L;
+        Delivery delivery = createTestDelivery(deliveryId, DeliveryStatus.PICKUP_PENDING, senderId, 555L);
+        when(deliveryRepository.findByIdForUpdate(deliveryId)).thenReturn(Optional.of(delivery));
+
+        deliveryAssignmentService.deleteDelivery(deliveryId, senderId);
+
+        verify(deliveryRepository).deleteById(deliveryId);
+        verify(eventPublisher).enqueueDeliveryCancelled(delivery);
+    }
+
+    @Test
     void deleteDelivery_NotAuthorized() {
         Long deliveryId = 1L;
         Long userId = 123L;
@@ -136,6 +149,7 @@ class DeliveryAssignmentServiceTest {
         assertEquals("Not authorized", exception.getMessage());
         verify(deliveryRepository).findByIdForUpdate(deliveryId);
         verify(deliveryRepository, never()).deleteById(any());
+        verifyNoInteractions(eventPublisher);
     }
 
     @Test
@@ -201,7 +215,7 @@ class DeliveryAssignmentServiceTest {
         String token = storeHandoverToken(delivery, Instant.now().plusSeconds(60));
 
         when(deliveryRepository.findByIdForUpdate(deliveryId)).thenReturn(Optional.of(delivery));
-        when(paymentHoldClient.hasActiveHold(deliveryId)).thenReturn(true);
+        when(pickupPaymentClient.captureForPickup(deliveryId, courierId)).thenReturn(PickupPaymentClient.Result.CAPTURED);
         when(deliveryRepository.save(delivery)).thenReturn(delivery);
 
         DeliveryResponse result = deliveryAssignmentService.confirmDeliveryByCourier(deliveryId, courierId, token);
@@ -215,10 +229,11 @@ class DeliveryAssignmentServiceTest {
     }
 
     @Test
-    void courierCannotStartDeliveryWithoutAnActivePaymentHold() {
+    void courierCannotStartDeliveryWhileWaitingForPayment() {
         var delivery = createTestDelivery(1L, DeliveryStatus.PICKUP_PENDING, 123L, 555L);
         String token = storeHandoverToken(delivery, Instant.now().plusSeconds(60));
         when(deliveryRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(delivery));
+        when(pickupPaymentClient.captureForPickup(1L, 555L)).thenReturn(PickupPaymentClient.Result.NEW_LINK_REQUESTED);
 
         assertThrows(DeliveryNotAvailableException.class,
                 () -> deliveryAssignmentService.confirmDeliveryByCourier(1L, 555L, token));
@@ -226,7 +241,19 @@ class DeliveryAssignmentServiceTest {
         assertEquals(DeliveryStatus.PICKUP_PENDING, delivery.getStatus());
         assertNull(delivery.getCourierAcceptedAt());
         assertEquals(handoverTokens.hash(token), delivery.getHandoverTokenHash());
-        verify(paymentHoldClient).hasActiveHold(1L);
+        verify(pickupPaymentClient).captureForPickup(1L, 555L);
+        verify(deliveryRepository, never()).save(any());
+    }
+
+    @Test
+    void retryAfterPickupWasCommittedReturnsTheSameStatusWithoutChargingAgain() {
+        var delivery = createTestDelivery(1L, DeliveryStatus.IN_PROGRESS, 123L, 555L);
+        when(deliveryRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(delivery));
+
+        var result = deliveryAssignmentService.confirmDeliveryByCourier(1L, 555L, "used-qr");
+
+        assertEquals(DeliveryStatus.IN_PROGRESS, result.status());
+        verifyNoInteractions(pickupPaymentClient);
         verify(deliveryRepository, never()).save(any());
     }
 
@@ -258,7 +285,7 @@ class DeliveryAssignmentServiceTest {
                 () -> deliveryAssignmentService.confirmDeliveryByCourier(1L, 555L, token));
 
         assertEquals(DeliveryStatus.PICKUP_PENDING, delivery.getStatus());
-        verifyNoInteractions(paymentHoldClient);
+        verifyNoInteractions(pickupPaymentClient);
         verify(deliveryRepository, never()).save(any());
     }
 

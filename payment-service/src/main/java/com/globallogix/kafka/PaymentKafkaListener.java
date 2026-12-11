@@ -1,6 +1,6 @@
 package com.globallogix.kafka;
 
-import com.globallogix.service.PaymentOperations;
+import com.globallogix.service.payment.PaymentOperations;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
@@ -23,7 +23,7 @@ public class PaymentKafkaListener {
     @KafkaListener(topics = "delivery.completed")
     public void handleDeliveryCompleted(ConsumerRecord<String, DeliveryEventDto> record) {
         DeliveryEventDto event = record.value();
-        log.debug("Handling capture and courier payout: deliveryId={}", event.getDeliveryId());
+        log.debug("Handling capture and scheduling courier payout: deliveryId={}", event.getDeliveryId());
         paymentService.captureFunds(event.getDeliveryId(), event.getCourierId(), event.getPrice());
     }
 

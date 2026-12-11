@@ -2,7 +2,7 @@ package com.globallogix.delivery.service;
 
 
 import com.globallogix.delivery.annotations.GeoAudit;
-import com.globallogix.delivery.client.PaymentHoldClient;
+import com.globallogix.delivery.client.PickupPaymentClient;
 import com.globallogix.delivery.dto.response.DeliveryResponse;
 import com.globallogix.delivery.entity.Delivery;
 import com.globallogix.delivery.entity.DeliveryStatus;
@@ -26,7 +26,7 @@ import java.time.LocalDateTime;
 public class DeliveryAssignmentService implements DeliveryLifecycle {
     private final DeliveryRepository deliveryRepository;
     private final EventPublisher eventPublisher;
-    private final PaymentHoldClient paymentHoldClient;
+    private final PickupPaymentClient pickupPaymentClient;
     private final HandoverTokens handoverTokens;
 
 
@@ -55,16 +55,19 @@ public class DeliveryAssignmentService implements DeliveryLifecycle {
     public void deleteDelivery(Long deliveryId, Long userId) {
         log.debug("SERVICE: Starting removal delivery: {}", deliveryId);
         Delivery delivery = findForUpdate(deliveryId);
-        if ((delivery.getStatus() != DeliveryStatus.SEARCHING && delivery.getStatus() != DeliveryStatus.CREATED)
-                || delivery.getCourierId() != null) {
-            throw new DeliveryNotAvailableException("Delivery is not available to delete");
-        }
-        if (!delivery.getSenderId().equals(userId)){
+        if (!delivery.getSenderId().equals(userId)) {
             throw new DeliveryAccessDeniedException();
         }
-        deliveryRepository.deleteById(deliveryId);
-        log.info("Delivery deleted from db");
-        eventPublisher.enqueueDeliveryCancelled(delivery);
+
+        // Отмена и подтверждение передачи берут одну блокировку. После передачи отмену отклоняем.
+        switch (delivery.getStatus()) {
+            case CREATED, SEARCHING, COURIER_FOUND, PICKUP_PENDING -> {
+                deliveryRepository.deleteById(deliveryId);
+                eventPublisher.enqueueDeliveryCancelled(delivery);
+                log.info("Delivery cancelled before pickup: deliveryId={}", deliveryId);
+            }
+            default -> throw new DeliveryNotAvailableException("Delivery is not available to delete");
+        }
     }
 
 
@@ -97,12 +100,26 @@ public class DeliveryAssignmentService implements DeliveryLifecycle {
             log.warn("Courier pickup denied for unassigned user: deliveryId={}, courierId={}", deliveryId, courierId);
             throw new DeliveryAccessDeniedException();
         }
+
+        // Если ответ на первый QR потерялся после коммита, курьер увидит уже подтверждённую передачу.
+        if (delivery.getStatus() == DeliveryStatus.IN_PROGRESS) {
+            return DeliveryMapper.mapToDeliveryResponse(delivery);
+        }
+
         requireStatus(delivery, DeliveryStatus.PICKUP_PENDING);
         requireValidHandoverToken(delivery, courierId, token);
-        if (!paymentHoldClient.hasActiveHold(deliveryId)) {
-            log.info("Courier pickup blocked by inactive payment hold: deliveryId={}, courierId={}", deliveryId, courierId);
-            throw new DeliveryNotAvailableException("An active payment authorization is required before pickup");
+
+        var payment = pickupPaymentClient.captureForPickup(deliveryId, courierId);
+        if (payment != PickupPaymentClient.Result.CAPTURED) {
+            log.info("Courier pickup waiting for payment: deliveryId={}, courierId={}, status={}",
+                    deliveryId, courierId, payment);
+            if (payment == PickupPaymentClient.Result.NEW_LINK_REQUESTED) {
+                throw new DeliveryNotAvailableException("A new payment link was requested for the sender. Try after payment.");
+            }
+            throw new DeliveryNotAvailableException("Payment is required before pickup");
         }
+
+        // QR можно погасить, только когда оплата подтверждена.
         delivery.setHandoverTokenHash(null);
         delivery.setHandoverTokenExpiresAt(null);
         delivery.setCourierAcceptedAt(LocalDateTime.now());

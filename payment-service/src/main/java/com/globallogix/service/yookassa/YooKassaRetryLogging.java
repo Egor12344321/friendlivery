@@ -1,4 +1,4 @@
-package com.globallogix.service;
+package com.globallogix.service.yookassa;
 
 import io.github.resilience4j.retry.RetryRegistry;
 import lombok.extern.slf4j.Slf4j;

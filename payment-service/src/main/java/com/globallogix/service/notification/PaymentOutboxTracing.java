@@ -1,4 +1,4 @@
-package com.globallogix.service;
+package com.globallogix.service.notification;
 
 import io.micrometer.tracing.Span;
 import io.micrometer.tracing.Tracer;
@@ -19,7 +19,7 @@ public class PaymentOutboxTracing {
     private final Tracer tracer;
     private final ObjectProvider<Propagator> propagators;
 
-    String captureTraceparent() {
+    public String captureTraceparent() {
         Span current = tracer.currentSpan();
         Propagator propagator = propagators.getIfAvailable();
         if (current == null || propagator == null) {

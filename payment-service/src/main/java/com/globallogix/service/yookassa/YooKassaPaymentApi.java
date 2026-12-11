@@ -1,4 +1,4 @@
-package com.globallogix.service;
+package com.globallogix.service.yookassa;
 
 import com.globallogix.dto.YooKassaPaymentRequest;
 import com.globallogix.dto.YooKassaPaymentResponse;
@@ -32,7 +32,7 @@ public class YooKassaPaymentApi {
     }
 
     @CircuitBreaker(name = "yookassa")
-    @RateLimiter(name = "yookassa")
+    @RateLimiter(name = "yookassa-create")
     public YooKassaPaymentResponse createPayment(
             String operationKey,
             YooKassaPaymentRequest request

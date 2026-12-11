@@ -1,18 +1,20 @@
 package com.globallogix.payment;
 
+import com.globallogix.entity.CourierPayout;
 import com.globallogix.entity.Payment;
 import com.globallogix.entity.PaymentNotificationOutbox;
 import com.globallogix.entity.PaymentStatus;
+import com.globallogix.repository.CourierPayoutRepository;
 import com.globallogix.repository.PaymentNotificationOutboxRepository;
 import com.globallogix.repository.PaymentRepository;
-import com.globallogix.service.PaymentNotificationPublisher;
-import com.globallogix.service.PaymentNotificationOutboxWorker;
-import com.globallogix.service.PaymentOperations;
-import com.globallogix.service.PaymentOutboxTracing;
-import com.globallogix.service.PaymentProvider;
-import com.globallogix.service.PaymentRefundWorker;
-import com.globallogix.service.PaymentService;
-import com.globallogix.service.PaymentTransactions;
+import com.globallogix.service.notification.PaymentNotificationPublisher;
+import com.globallogix.service.notification.PaymentNotificationOutboxWorker;
+import com.globallogix.service.payment.PaymentOperations;
+import com.globallogix.service.notification.PaymentOutboxTracing;
+import com.globallogix.service.payment.PaymentProvider;
+import com.globallogix.service.payment.PaymentRefundWorker;
+import com.globallogix.service.payment.PaymentService;
+import com.globallogix.service.payment.PaymentTransactions;
 import io.micrometer.tracing.Tracer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
@@ -74,6 +76,9 @@ class ConcurrentPaymentCreationTest {
     private PaymentRepository payments;
 
     @Autowired
+    private CourierPayoutRepository payouts;
+
+    @Autowired
     private PaymentNotificationOutboxRepository outbox;
 
     @Autowired
@@ -125,29 +130,29 @@ class ConcurrentPaymentCreationTest {
     }
 
     @Test
-    void failedPayoutCanBeRetriedWithoutCapturingAgain() {
+    void captureAndReplaysQueueOnlyOneCourierPayout() {
         long deliveryId = ThreadLocalRandom.current().nextLong(1, Long.MAX_VALUE);
         var amount = new BigDecimal("350.00");
-        var payoutAmount = amount.multiply(new BigDecimal("0.8"));
         var payment = payments.save(Payment.builder().deliveryId(deliveryId).senderId(7L)
                 .amount(amount).status(PaymentStatus.PENDING).externalId("external-42").build());
-        doThrow(new IllegalStateException("Temporary payout error")).doNothing()
-                .when(provider).payoutToCourier("payment:payout:" + deliveryId, 15L, payoutAmount);
-
         try {
-            assertThrows(IllegalStateException.class, () -> service.captureFunds(deliveryId, 15L, amount));
+            service.captureFunds(deliveryId, 15L, amount);
             Payment captured = payments.findById(payment.getId()).orElseThrow();
             assertEquals(PaymentStatus.CAPTURED, captured.getStatus());
-            assertFalse(captured.isPayoutCompleted());
 
             assertThrows(IllegalArgumentException.class, () -> service.captureFunds(deliveryId, 16L, amount));
             service.captureFunds(deliveryId, 15L, amount);
             service.captureFunds(deliveryId, 15L, amount);
 
             verify(provider).capturePayment("payment:capture:" + deliveryId, "external-42", amount);
-            verify(provider, times(2)).payoutToCourier("payment:payout:" + deliveryId, 15L, payoutAmount);
-            assertTrue(payments.findById(payment.getId()).orElseThrow().isPayoutCompleted());
+            CourierPayout payout = payouts.findById(deliveryId).orElseThrow();
+            assertEquals(CourierPayout.Status.READY, payout.getStatus());
+            assertEquals(Payment.PayoutMode.STANDARD, payout.getMode());
+            assertEquals(15L, payout.getCourierId());
+            assertEquals(new BigDecimal("280.00"), payout.getAmount());
+            assertEquals("payment:payout:" + deliveryId, payout.getOperationKey());
         } finally {
+            payouts.deleteById(deliveryId);
             payments.deleteById(payment.getId());
         }
     }
@@ -160,6 +165,7 @@ class ConcurrentPaymentCreationTest {
                 .amount(amount).status(PaymentStatus.CAPTURED).externalId("legacy").build());
         try {
             service.captureFunds(deliveryId, 15L, amount);
+            assertFalse(payouts.existsById(deliveryId));
             verifyNoInteractions(provider);
         } finally {
             payments.deleteById(payment.getId());

@@ -1,7 +1,7 @@
 package com.globallogix.payment;
 
-import com.globallogix.service.YokassaClient;
-import com.globallogix.service.YooKassaPaymentApi;
+import com.globallogix.service.yookassa.YokassaClient;
+import com.globallogix.service.yookassa.YooKassaPaymentApi;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.http.MediaType;

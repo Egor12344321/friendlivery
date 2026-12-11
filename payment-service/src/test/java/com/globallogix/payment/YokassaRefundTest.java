@@ -2,14 +2,15 @@ package com.globallogix.payment;
 
 import com.globallogix.entity.Payment;
 import com.globallogix.entity.PaymentStatus;
+import com.globallogix.repository.CourierPayoutRepository;
 import com.globallogix.repository.PaymentNotificationOutboxRepository;
 import com.globallogix.repository.PaymentRepository;
-import com.globallogix.service.PaymentRefundWorker;
-import com.globallogix.service.PaymentService;
-import com.globallogix.service.PaymentOutboxTracing;
-import com.globallogix.service.PaymentTransactions;
-import com.globallogix.service.YokassaClient;
-import com.globallogix.service.YooKassaPaymentApi;
+import com.globallogix.service.payment.PaymentRefundWorker;
+import com.globallogix.service.payment.PaymentService;
+import com.globallogix.service.notification.PaymentOutboxTracing;
+import com.globallogix.service.payment.PaymentTransactions;
+import com.globallogix.service.yookassa.YokassaClient;
+import com.globallogix.service.yookassa.YooKassaPaymentApi;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpMethod;
@@ -53,10 +54,11 @@ class YokassaRefundTest {
         server = MockRestServiceServer.bindTo(builder).build();
         var api = new YooKassaPaymentApi(builder, "shop", "secret", "https://api.yookassa.ru");
         var client = new YokassaClient(api, "https://example.test/return");
+        var payouts = mock(CourierPayoutRepository.class);
         var transactions = new PaymentTransactions(client, repository, mock(PaymentNotificationOutboxRepository.class),
-                mock(PaymentOutboxTracing.class));
+                mock(PaymentOutboxTracing.class), payouts);
         service = new PaymentService(client, repository, transactions);
-        refundWorker = new PaymentRefundWorker(repository, client, 30);
+        refundWorker = new PaymentRefundWorker(repository, client, payouts, 30);
     }
 
     @Test
@@ -89,13 +91,14 @@ class YokassaRefundTest {
     }
 
     @Test
-    void keepsPendingStateWhenYooKassaCannotCancelYet() {
+    void schedulesCancellationWhenYooKassaCannotCancelYet() {
         var payment = localPayment(PaymentStatus.PENDING);
         expectStatus("pending");
 
-        assertThrows(IllegalStateException.class, () -> service.refundFunds(42L, 7L, BigDecimal.TEN));
+        service.refundFunds(42L, 7L, BigDecimal.TEN);
 
-        assertEquals(PaymentStatus.PENDING, payment.getStatus());
+        assertEquals(PaymentStatus.CANCELLATION_PENDING, payment.getStatus());
+        assertNotNull(payment.getNextCancellationCheckAt());
         server.verify();
     }
 

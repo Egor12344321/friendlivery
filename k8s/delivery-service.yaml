@@ -29,6 +29,12 @@ spec:
             - secretRef:
                 name: friendlivery-postgres
           env:
+            - name: PAYMENT_PICKUP_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: friendlivery-payment-pickup
+                  key: token
+                  optional: true
             - name: JAVA_TOOL_OPTIONS
               value: "-Xms64m -Xmx192m"
             - name: SPRING_DATASOURCE_URL

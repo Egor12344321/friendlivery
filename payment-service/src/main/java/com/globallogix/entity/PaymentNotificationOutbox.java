@@ -53,4 +53,11 @@ public class PaymentNotificationOutbox {
         this.traceparent = traceparent;
         this.nextAttemptAt = nextAttemptAt;
     }
+
+    public void queueNewLink(String confirmationUrl, String traceparent, Instant now) {
+        this.confirmationUrl = confirmationUrl;
+        this.traceparent = traceparent;
+        this.nextAttemptAt = now;
+        this.publishedAt = null;
+    }
 }

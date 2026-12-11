@@ -2,13 +2,14 @@ package com.globallogix.payment;
 
 import com.globallogix.entity.Payment;
 import com.globallogix.entity.PaymentStatus;
+import com.globallogix.repository.CourierPayoutRepository;
 import com.globallogix.repository.PaymentNotificationOutboxRepository;
 import com.globallogix.repository.PaymentRepository;
-import com.globallogix.service.PaymentService;
-import com.globallogix.service.PaymentOutboxTracing;
-import com.globallogix.service.PaymentTransactions;
-import com.globallogix.service.YokassaClient;
-import com.globallogix.service.YooKassaPaymentApi;
+import com.globallogix.service.payment.PaymentService;
+import com.globallogix.service.notification.PaymentOutboxTracing;
+import com.globallogix.service.payment.PaymentTransactions;
+import com.globallogix.service.yookassa.YokassaClient;
+import com.globallogix.service.yookassa.YooKassaPaymentApi;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.aop.framework.ProxyFactory;
@@ -28,10 +29,8 @@ import java.util.Optional;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.any;
-import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.content;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.header;
@@ -72,16 +71,14 @@ class YokassaCaptureTest {
         when(repository.findByDeliveryIdForUpdate(42L)).thenReturn(Optional.of(firstAttempt)).thenReturn(Optional.of(retry));
         when(manager.getTransaction(any())).thenAnswer(invocation -> new SimpleTransactionStatus());
         doThrow(new TransactionSystemException("Commit failed")).doNothing().when(manager).commit(any());
-        var provider = spy(client);
-        doNothing().when(provider).payoutToCourier("payment:payout:42", 15L, new BigDecimal("8.0"));
-        var target = new PaymentTransactions(provider, repository, mock(PaymentNotificationOutboxRepository.class),
-                mock(PaymentOutboxTracing.class));
+        var target = new PaymentTransactions(client, repository, mock(PaymentNotificationOutboxRepository.class),
+                mock(PaymentOutboxTracing.class), mock(CourierPayoutRepository.class));
         var proxy = new ProxyFactory(target);
         var interceptor = new TransactionInterceptor();
         interceptor.setTransactionManager(manager);
         interceptor.setTransactionAttributeSource(new AnnotationTransactionAttributeSource());
         proxy.addAdvice(interceptor);
-        var service = new PaymentService(provider, repository, (PaymentTransactions) proxy.getProxy());
+        var service = new PaymentService(client, repository, (PaymentTransactions) proxy.getProxy());
 
         expectStatus("waiting_for_capture", "10.00");
         expectCapture("succeeded");

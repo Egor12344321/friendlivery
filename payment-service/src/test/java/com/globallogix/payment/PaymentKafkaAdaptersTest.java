@@ -4,7 +4,7 @@ import com.globallogix.kafka.DeliveryEventDto;
 import com.globallogix.kafka.KafkaPaymentNotificationPublisher;
 import com.globallogix.kafka.PaymentKafkaListener;
 import com.globallogix.kafka.events.PaymentEventDto;
-import com.globallogix.service.PaymentOperations;
+import com.globallogix.service.payment.PaymentOperations;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;

@@ -1,4 +1,4 @@
-package com.globallogix.service;
+package com.globallogix.service.payment;
 
 import com.globallogix.entity.PaymentStatus;
 import com.globallogix.repository.PaymentRepository;
@@ -37,18 +37,21 @@ public class PaymentService implements PaymentOperations {
     }
 
     @Override
+    public PickupPaymentStatus captureForPickup(Long deliveryId, Long courierId) {
+        var status = transactions.captureForPickup(deliveryId, courierId);
+        log.info("Pickup payment checked: deliveryId={}, courierId={}, status={}", deliveryId, courierId, status);
+        return status;
+    }
+
+    @Override
     public void captureFunds(Long deliveryId, Long courierId, BigDecimal amount) {
         if (courierId == null) {
             throw new IllegalArgumentException("Courier is required for delivery: " + deliveryId);
         }
 
-        // Commit the capture before attempting payout so a failed payout can be retried separately.
+        // Для новых доставок здесь только ставим выплату в очередь. Списание уже прошло на первом QR.
         if (transactions.capturePendingPayment(deliveryId, courierId, amount)) {
-            log.info("Payment captured: deliveryId={}", deliveryId);
-        }
-
-        if (transactions.payCourierIfNeeded(deliveryId, courierId, amount)) {
-            log.info("Courier payout completed: deliveryId={}, courierId={}", deliveryId, courierId);
+            log.info("Courier payout queued after delivery: deliveryId={}, courierId={}", deliveryId, courierId);
         }
     }
 

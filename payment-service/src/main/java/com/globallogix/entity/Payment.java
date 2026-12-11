@@ -18,6 +18,8 @@ import java.util.UUID;
 @NoArgsConstructor
 @AllArgsConstructor
 public class Payment {
+    public enum PayoutMode { STANDARD }
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
@@ -37,6 +39,11 @@ public class Payment {
     @Column(nullable = false, precision = 10, scale = 2)
     private BigDecimal amount;
 
+    @Builder.Default
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false)
+    private PayoutMode payoutMode = PayoutMode.STANDARD;
+
     private Long payoutCourierId;
 
     @Column(nullable = false)
@@ -45,6 +52,7 @@ public class Payment {
     private String externalId;        // ID в ЮKassa
     private String externalRefundId;
     private Instant nextRefundCheckAt;
+    private Instant nextCancellationCheckAt;
     private String confirmationUrl;   // Ссылка для оплаты
     private String description;       // Описание платежа
     private String failureReason;     // Причина ошибки

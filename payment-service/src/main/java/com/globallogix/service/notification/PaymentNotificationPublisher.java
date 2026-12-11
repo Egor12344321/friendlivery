@@ -1,4 +1,4 @@
-package com.globallogix.service;
+package com.globallogix.service.notification;
 
 public interface PaymentNotificationPublisher {
 

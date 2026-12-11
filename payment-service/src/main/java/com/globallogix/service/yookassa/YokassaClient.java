@@ -1,9 +1,10 @@
-package com.globallogix.service;
+package com.globallogix.service.yookassa;
 
 import com.globallogix.dto.YooKassaPaymentRequest;
 import com.globallogix.dto.YooKassaPaymentResponse;
 import com.globallogix.dto.YooKassaRefundResponse;
 import com.globallogix.entity.PaymentStatus;
+import com.globallogix.service.payment.PaymentProvider;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -69,9 +70,21 @@ public class YokassaClient implements PaymentProvider {
 
     @Override
     public void capturePayment(String operationKey, String paymentId, BigDecimal amount) {
+        switch (tryCapturePayment(operationKey, paymentId, amount)) {
+            case CAPTURED -> { }
+            case CANCELLED -> throw new IllegalArgumentException("YooKassa payment was canceled");
+            case AWAITING_PAYMENT -> throw new IllegalStateException("YooKassa payment is not ready for capture: pending");
+        }
+    }
+
+    @Override
+    public CaptureResult tryCapturePayment(String operationKey, String paymentId, BigDecimal amount) {
         var payment = paymentApi.getPayment(paymentId);
-        switch (payment.status()) {
-            case "succeeded" -> requireMatchingPayment(payment, paymentId, amount);
+        return switch (payment.status()) {
+            case "succeeded" -> {
+                requireMatchingPayment(payment, paymentId, amount);
+                yield CaptureResult.CAPTURED;
+            }
             case "waiting_for_capture" -> {
                 requireMatchingPayment(payment, paymentId, amount);
                 var captureAmount = new YooKassaPaymentRequest.Amount(
@@ -81,10 +94,12 @@ public class YokassaClient implements PaymentProvider {
                     throw new IllegalStateException("YooKassa did not confirm capture: " + captured.status());
                 }
                 requireMatchingPayment(captured, paymentId, amount);
+                yield CaptureResult.CAPTURED;
             }
-            case "canceled" -> throw new IllegalArgumentException("YooKassa payment was canceled");
+            case "pending" -> CaptureResult.AWAITING_PAYMENT;
+            case "canceled" -> CaptureResult.CANCELLED;
             default -> throw new IllegalStateException("YooKassa payment is not ready for capture: " + payment.status());
-        }
+        };
     }
 
     private void requireMatchingPayment(YooKassaPaymentResponse payment, String paymentId, BigDecimal amount) {
@@ -142,8 +157,4 @@ public class YokassaClient implements PaymentProvider {
         };
     }
 
-    @Override
-    public void payoutToCourier(String operationKey, Long courierId, BigDecimal amount) {
-        throw new UnsupportedOperationException("YooKassa courier payout is not implemented");
-    }
 }

@@ -24,6 +24,12 @@ spec:
               cpu: 500m
               memory: 448Mi
           env:
+            - name: PAYMENT_PICKUP_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: friendlivery-payment-pickup
+                  key: token
+                  optional: true
             - name: JAVA_TOOL_OPTIONS
               value: "-Xms64m -Xmx192m"
             - name: MANAGEMENT_OTLP_TRACING_ENDPOINT

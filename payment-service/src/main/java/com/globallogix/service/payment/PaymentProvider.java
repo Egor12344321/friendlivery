@@ -1,4 +1,4 @@
-package com.globallogix.service;
+package com.globallogix.service.payment;
 
 import com.globallogix.entity.PaymentStatus;
 
@@ -15,15 +15,17 @@ public interface PaymentProvider {
 
     void capturePayment(String operationKey, String paymentId, BigDecimal amount);
 
+    CaptureResult tryCapturePayment(String operationKey, String paymentId, BigDecimal amount);
+
     void cancelPayment(String operationKey, String paymentId);
 
     Refund refundPayment(String operationKey, String paymentId, BigDecimal amount);
 
     PaymentStatus getRefundStatus(String refundId, String paymentId, BigDecimal amount);
 
-    void payoutToCourier(String operationKey, Long courierId, BigDecimal amount);
-
     record Confirmation(String id, String confirmationUrl, String description) {}
 
     record Refund(String id, PaymentStatus status) {}
+
+    enum CaptureResult { CAPTURED, AWAITING_PAYMENT, CANCELLED }
 }
