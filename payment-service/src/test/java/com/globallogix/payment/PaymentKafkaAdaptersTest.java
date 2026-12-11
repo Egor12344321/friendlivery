@@ -1,17 +1,23 @@
 package com.globallogix.payment;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.globallogix.kafka.DeliveryEventDto;
 import com.globallogix.kafka.KafkaPaymentNotificationPublisher;
+import com.globallogix.kafka.KafkaProducerConfig;
 import com.globallogix.kafka.PaymentKafkaListener;
 import com.globallogix.kafka.events.PaymentEventDto;
 import com.globallogix.service.payment.PaymentOperations;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
+import org.apache.kafka.common.header.internals.RecordHeaders;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
+import org.mockito.ArgumentCaptor;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.boot.autoconfigure.kafka.KafkaProperties;
+import org.springframework.kafka.core.DefaultKafkaProducerFactory;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.support.SendResult;
 
@@ -81,6 +87,28 @@ class PaymentKafkaAdaptersTest {
         verify(kafkaTemplate).send("payment-notification", event);
         assertThat(output.getAll()).contains("Payment notification published: deliveryId=42")
                 .doesNotContain(confirmationUrl);
+    }
+
+    @Test
+    void serializesThePaymentLinkForNotificationsService() throws Exception {
+        String topic = "payment-notification";
+        String link = "https://example.test/confirm";
+        var event = new PaymentEventDto(7L, link, 42L);
+        when(kafkaTemplate.send(topic, event)).thenReturn(CompletableFuture.completedFuture(null));
+
+        new KafkaPaymentNotificationPublisher(kafkaTemplate).publishPaymentLink(7L, link, 42L);
+
+        var sent = ArgumentCaptor.forClass(PaymentEventDto.class);
+        verify(kafkaTemplate).send(org.mockito.ArgumentMatchers.eq(topic), sent.capture());
+        var mapper = new ObjectMapper();
+        var producer = (DefaultKafkaProducerFactory<String, Object>) new KafkaProducerConfig()
+                .producerFactory(mapper, new KafkaProperties());
+
+        var actual = mapper.readTree(producer.getValueSerializer().serialize(topic, new RecordHeaders(), sent.getValue()));
+        var expected = mapper.readTree("""
+                {"userId":7,"confirmationUrl":"https://example.test/confirm","deliveryId":42}
+                """);
+        assertThat(actual).isEqualTo(expected);
     }
 
     @Test

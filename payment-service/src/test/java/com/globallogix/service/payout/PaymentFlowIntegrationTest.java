@@ -1,8 +1,10 @@
 package com.globallogix.service.payout;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.globallogix.entity.CourierPayout;
 import com.globallogix.entity.PaymentStatus;
 import com.globallogix.kafka.DeliveryEventDto;
+import com.globallogix.kafka.KafkaConsumerConfig;
 import com.globallogix.kafka.PaymentKafkaListener;
 import com.globallogix.repository.CourierPayoutRepository;
 import com.globallogix.repository.PaymentNotificationOutboxRepository;
@@ -20,11 +22,15 @@ import com.globallogix.service.yookassa.YokassaClient;
 import com.globallogix.service.yookassa.YooKassaPaymentApi;
 import io.micrometer.tracing.Tracer;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
+import org.apache.kafka.common.header.internals.RecordHeaders;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.autoconfigure.ImportAutoConfiguration;
+import org.springframework.boot.autoconfigure.jackson.JacksonAutoConfiguration;
+import org.springframework.boot.autoconfigure.kafka.KafkaProperties;
 import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase;
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -33,6 +39,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.kafka.core.DefaultKafkaConsumerFactory;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.transaction.annotation.Propagation;
@@ -40,6 +47,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.client.RestClient;
 
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.util.concurrent.ThreadLocalRandom;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -69,6 +77,7 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
         "yookassa.payout.secret-key=gateway-key-test"
 })
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
+@ImportAutoConfiguration(JacksonAutoConfiguration.class)
 @Import({PaymentKafkaListener.class, PaymentService.class, PaymentTransactions.class, PaymentOutboxTracing.class,
         PaymentNotificationOutboxWorker.class, PaymentCancellationWorker.class, PaymentRefundWorker.class,
         YokassaClient.class, YooKassaPaymentApi.class, CourierPayoutWorker.class, CourierPayoutTransactions.class,
@@ -89,6 +98,7 @@ class PaymentFlowIntegrationTest {
     @Autowired private PaymentCancellationWorker cancellationWorker;
     @Autowired private CourierPayoutWorker payoutWorker;
     @Autowired private JdbcTemplate jdbc;
+    @Autowired private ObjectMapper objectMapper;
     @Autowired private HttpStub http;
     @MockitoBean private PaymentNotificationPublisher notifications;
 
@@ -230,10 +240,26 @@ class PaymentFlowIntegrationTest {
     }
 
     private ConsumerRecord<String, DeliveryEventDto> event(String topic) {
-        var event = new DeliveryEventDto(topic, deliveryId);
-        event.setSenderId(SENDER_ID);
-        event.setCourierId(courierId);
-        event.setPrice(AMOUNT);
+        String type = switch (topic) {
+            case "delivery.handover.confirmed" -> "HANDOVER_CONFIRMED";
+            case "delivery.cancelled" -> "DELIVERY_CANCELLED";
+            case "delivery.completed" -> "DELIVERY_COMPLETED";
+            default -> throw new IllegalArgumentException(topic);
+        };
+
+        // Такой JSON публикует delivery-service. Поле deliveryDeadline нужно только другим получателям.
+        byte[] body = """
+                {"eventType":"%s","deliveryId":%d,"timestamp":"2026-01-02T09:30:00",
+                 "senderId":%d,"courierId":%d,"price":%s,"fromAirport":"SVO","toAirport":"LED",
+                 "deliveryDeadline":"2026-01-04"}
+                """.formatted(type, deliveryId, SENDER_ID, courierId, AMOUNT).getBytes(StandardCharsets.UTF_8);
+        var headers = new RecordHeaders().add("__TypeId__",
+                "com.globallogix.delivery.kafka.events.DeliveryEventDto".getBytes(StandardCharsets.UTF_8));
+        var consumer = (DefaultKafkaConsumerFactory<String, DeliveryEventDto>) new KafkaConsumerConfig()
+                .consumerFactory(objectMapper, new KafkaProperties());
+        var event = consumer.getValueDeserializer().deserialize(topic, headers, body);
+        assertThat(event).isNotNull();
+        assertThat(event.getTimestamp()).hasToString("2026-01-02T09:30");
         return new ConsumerRecord<>(topic, 0, 0, Long.toString(deliveryId), event);
     }
 

@@ -25,9 +25,11 @@ import com.globallogix.delivery.service.DeliveryHandoverService;
 import com.globallogix.delivery.service.DeliveryLifecycle;
 import com.globallogix.delivery.service.DeliveryQueries;
 import com.google.zxing.BinaryBitmap;
+import com.google.zxing.DecodeHintType;
 import com.google.zxing.client.j2se.BufferedImageLuminanceSource;
 import com.google.zxing.common.HybridBinarizer;
 import com.google.zxing.qrcode.QRCodeReader;
+import com.sun.net.httpserver.HttpServer;
 import org.hibernate.resource.jdbc.spi.StatementInspector;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -60,9 +62,11 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
+import org.springframework.web.client.RestClient;
 
 import javax.imageio.ImageIO;
 import java.io.ByteArrayInputStream;
+import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Instant;
@@ -76,6 +80,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -201,6 +206,53 @@ class DeliveryLifecycleTest {
     }
 
     @Test
+    void firstQrWaitsForCaptureOverThePaymentHttpContract() throws Exception {
+        Long deliveryId = createDelivery(DeliveryStatus.PICKUP_PENDING, COURIER_ID).getId();
+        String token = readQrToken(requestHandoverQr(deliveryId, SENDER_ID)
+                .andReturn().getResponse().getContentAsByteArray());
+
+        var calls = new AtomicInteger();
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/internal/payments/deliveries/" + deliveryId + "/pickup-capture", exchange -> {
+            try (exchange) {
+                boolean validRequest = "POST".equals(exchange.getRequestMethod())
+                        && ("courierId=" + COURIER_ID).equals(exchange.getRequestURI().getQuery())
+                        && "test-pickup-token".equals(exchange.getRequestHeaders().getFirst("X-Payment-Pickup-Token"));
+                if (!validRequest) {
+                    exchange.sendResponseHeaders(400, -1);
+                    return;
+                }
+
+                String result = calls.incrementAndGet() == 1 ? "NEW_LINK_REQUESTED" : "CAPTURED";
+                byte[] body = ('"' + result + '"').getBytes(StandardCharsets.UTF_8);
+                exchange.getResponseHeaders().set("Content-Type", "application/json");
+                exchange.sendResponseHeaders(200, body.length);
+                exchange.getResponseBody().write(body);
+            }
+        });
+        server.start();
+
+        try {
+            var client = new PickupPaymentClient(RestClient.builder(),
+                    "http://127.0.0.1:" + server.getAddress().getPort(), "test-pickup-token");
+            when(pickupPaymentClient.captureForPickup(deliveryId, COURIER_ID))
+                    .thenAnswer(call -> client.captureForPickup(deliveryId, COURIER_ID));
+
+            scanHandoverQr(deliveryId, token).andExpect(status().isBadRequest());
+            var waiting = repository.findById(deliveryId).orElseThrow();
+            assertThat(waiting.getStatus()).isEqualTo(DeliveryStatus.PICKUP_PENDING);
+            assertThat(waiting.getHandoverTokenHash()).isNotNull();
+
+            scanHandoverQr(deliveryId, token).andExpect(status().isOk());
+            scanHandoverQr(deliveryId, token).andExpect(status().isOk());
+            assertThat(repository.findById(deliveryId).orElseThrow().getStatus()).isEqualTo(DeliveryStatus.IN_PROGRESS);
+            assertThat(calls.get()).isEqualTo(2);
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
     void oldPickupRequestWithoutQrCannotStartDelivery() throws Exception {
         Long deliveryId = createDelivery(DeliveryStatus.PICKUP_PENDING, COURIER_ID).getId();
 
@@ -243,7 +295,8 @@ class DeliveryLifecycleTest {
     private String readQrToken(byte[] png) throws Exception {
         var image = ImageIO.read(new ByteArrayInputStream(png));
         var bitmap = new BinaryBitmap(new HybridBinarizer(new BufferedImageLuminanceSource(image)));
-        return new QRCodeReader().decode(bitmap).getText();
+        // Читаем PNG, сгенерированный тестом целиком, без поиска QR внутри фотографии.
+        return new QRCodeReader().decode(bitmap, Map.of(DecodeHintType.PURE_BARCODE, true)).getText();
     }
 
     private ResultActions requestHandoverQr(Long deliveryId, Long userId) throws Exception {

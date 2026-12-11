@@ -75,8 +75,7 @@ public class KafkaConsumerConfig {
 
 
         JsonDeserializer<PaymentEventDto> jsonDeserializer =
-                new JsonDeserializer<>(PaymentEventDto.class, objectMapper);
-        jsonDeserializer.addTrustedPackages("*");
+                new JsonDeserializer<>(PaymentEventDto.class, objectMapper, false);
         ErrorHandlingDeserializer<PaymentEventDto> errorHandlingDeserializer =
                 new ErrorHandlingDeserializer<>(jsonDeserializer);
         return new DefaultKafkaConsumerFactory<>(
