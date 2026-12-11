@@ -1,15 +1,18 @@
 package com.globallogix.delivery.service;
 
 
+import com.globallogix.delivery.dto.response.AvailableDeliveryResponse;
 import com.globallogix.delivery.dto.response.DeliveryResponse;
 import com.globallogix.delivery.entity.Delivery;
 import com.globallogix.delivery.entity.DeliveryStatus;
+import com.globallogix.delivery.exceptions.custom_exceptions.DeliveryAccessDeniedException;
 import com.globallogix.delivery.exceptions.custom_exceptions.DeliveryNotFoundException;
 import com.globallogix.delivery.repository.DeliveryRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.Assert;
 
 import java.util.List;
 
@@ -22,37 +25,37 @@ public class DeliveryQueryService implements DeliveryQueries {
 
     @Transactional(readOnly = true)
     @Override
-    public DeliveryResponse getDelivery(Long deliveryId){
-        log.info("Getting delivery with id: {}", deliveryId);
+    public DeliveryResponse getDelivery(Long deliveryId, Long userId) {
         Delivery delivery = deliveryRepository.findById(deliveryId)
                 .orElseThrow(() -> new DeliveryNotFoundException("Delivery not found"));
+
+        boolean participant = userId != null
+                && (userId.equals(delivery.getSenderId()) || userId.equals(delivery.getCourierId()));
+        if (!participant) {
+            log.info("Доступ к доставке отклонён: deliveryId={}, userId={}", deliveryId, userId);
+            throw new DeliveryAccessDeniedException();
+        }
+
         return DeliveryMapper.mapToDeliveryResponse(delivery);
     }
 
 
     @Transactional(readOnly = true)
     @Override
-    public List<DeliveryResponse> getUserDeliveries(Long userId){
+    public List<DeliveryResponse> getUserDeliveries(Long userId) {
+        Assert.notNull(userId, "User ID is required");
         log.debug("Getting user's: {} deliveries started", userId);
-        List<Delivery> deliveries = deliveryRepository.findBySenderId(userId);
+        List<Delivery> deliveries = deliveryRepository.findBySenderIdOrCourierId(userId, userId);
         return deliveries.stream().map(DeliveryMapper::mapToDeliveryResponse).toList();
     }
 
     @Transactional(readOnly = true)
     @Override
-    public List<DeliveryResponse> getAllDeliveries(){
-        log.debug("Getting all deliveries");
-        List<Delivery> deliveries = deliveryRepository.findAll();
-        return deliveries.stream().map(DeliveryMapper::mapToDeliveryResponse).toList();
-    }
-
-
-    @Transactional(readOnly = true)
-    @Override
-    public List<DeliveryResponse> findAvailableDeliveries(){
+    public List<AvailableDeliveryResponse> findAvailableDeliveries() {
         log.debug("Getting all available deliveries");
         List<Delivery> deliveries = findUnassignedDeliveries(DeliveryStatus.SEARCHING);
-        return deliveries.stream().map(DeliveryMapper::mapToDeliveryResponse).toList();
+        // Для поиска курьеру нужны маршрут и параметры посылки. Данные участников доступны в карточке.
+        return deliveries.stream().map(DeliveryMapper::mapToAvailableDeliveryResponse).toList();
     }
 
     @Override

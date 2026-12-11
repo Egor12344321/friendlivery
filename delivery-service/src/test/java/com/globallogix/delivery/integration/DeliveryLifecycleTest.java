@@ -24,6 +24,7 @@ import com.globallogix.delivery.service.DeliveryCreator;
 import com.globallogix.delivery.service.DeliveryHandoverService;
 import com.globallogix.delivery.service.DeliveryLifecycle;
 import com.globallogix.delivery.service.DeliveryQueries;
+import com.globallogix.delivery.service.DeliveryQueryService;
 import com.google.zxing.BinaryBitmap;
 import com.google.zxing.DecodeHintType;
 import com.google.zxing.client.j2se.BufferedImageLuminanceSource;
@@ -89,6 +90,7 @@ import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -106,7 +108,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 }, showSql = false)
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @ImportAutoConfiguration(JacksonAutoConfiguration.class)
-@Import({DeliveryAssignmentService.class, DeliveryEventOutbox.class, ObjectMapperConfiguration.class,
+@Import({DeliveryAssignmentService.class, DeliveryQueryService.class, DeliveryEventOutbox.class, ObjectMapperConfiguration.class,
         GeoAspect.class, GeoAuditConfig.class, DeliveryHandoverService.class, HandoverTokens.class,
         DeliveryLifecycleTest.TestConfig.class})
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
@@ -116,6 +118,7 @@ class DeliveryLifecycleTest {
     private static final long COURIER_ID = 201L;
 
     @Autowired private DeliveryLifecycle service;
+    @Autowired private DeliveryQueries queries;
     @Autowired private DeliveryHandoverService handoverService;
     @Autowired private DeliveryRepository repository;
     @Autowired private DeliveryOutboxRepository outbox;
@@ -140,6 +143,45 @@ class DeliveryLifecycleTest {
         RequestContextHolder.resetRequestAttributes();
         outbox.deleteAll();
         repository.deleteAll();
+    }
+
+    @Test
+    void deliveryDetailsRequireAUserWhoParticipatesInTheDelivery() throws Exception {
+        Long id = createDelivery(DeliveryStatus.COURIER_FOUND, COURIER_ID).getId();
+        var api = handoverApi();
+
+        api.perform(get("/api/deliveries/{id}", id).header("X-User-Id", SENDER_ID))
+                .andExpect(status().isOk());
+        api.perform(get("/api/deliveries/{id}", id).header("X-User-Id", COURIER_ID))
+                .andExpect(status().isOk());
+        api.perform(get("/api/deliveries/{id}", id).header("X-User-Id", COURIER_ID + 1))
+                .andExpect(status().isForbidden());
+        api.perform(get("/api/deliveries/{id}", id))
+                .andExpect(status().isBadRequest());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/api/deliveries", "/api/deliveries/my"})
+    void listsOnlyDeliveriesWhereTheUserIsASenderOrAssignedCourier(String path) throws Exception {
+        Long assignedId = createDelivery(DeliveryStatus.COURIER_FOUND, COURIER_ID).getId();
+        createDelivery(DeliveryStatus.SEARCHING, null);
+
+        handoverApi().perform(get(path).header("X-User-Id", COURIER_ID))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].id").value(assignedId));
+    }
+
+    @Test
+    void availableDeliveriesIncludeMatchingFieldsWithoutParticipantIds() throws Exception {
+        createDelivery(DeliveryStatus.SEARCHING, null);
+
+        handoverApi().perform(get("/api/deliveries/available"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].deliveryDeadline").exists())
+                .andExpect(jsonPath("$[0].senderId").doesNotHaveJsonPath())
+                .andExpect(jsonPath("$[0].courierId").doesNotHaveJsonPath())
+                .andExpect(jsonPath("$[0].description").doesNotHaveJsonPath());
     }
 
     @Test
@@ -311,7 +353,7 @@ class DeliveryLifecycleTest {
 
     private MockMvc handoverApi() {
         return MockMvcBuilders.standaloneSetup(new DeliveryHandoverQrController(handoverService, new QrPngRenderer()),
-                        new DeliveryController(mock(DeliveryCreator.class), mock(DeliveryQueries.class), service))
+                        new DeliveryController(mock(DeliveryCreator.class), queries, service))
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();
     }

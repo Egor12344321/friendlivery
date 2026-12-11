@@ -2,6 +2,7 @@ package com.globallogix.delivery.controller;
 
 import com.globallogix.delivery.dto.request.ConfirmPickupRequest;
 import com.globallogix.delivery.dto.request.DeliveryRequest;
+import com.globallogix.delivery.dto.response.AvailableDeliveryResponse;
 import com.globallogix.delivery.dto.response.DeliveryResponse;
 import com.globallogix.delivery.service.DeliveryLifecycle;
 import com.globallogix.delivery.service.DeliveryCreator;
@@ -40,21 +41,15 @@ public class DeliveryController {
         return ResponseEntity.status(HttpStatus.CREATED).body(response);
     }
 
-    @GetMapping
-    @Tag(name = "Получить все доставки")
-    public ResponseEntity<List<DeliveryResponse>> findAllDeliveries() {
-        List<DeliveryResponse> responses = deliveryQueryService.getAllDeliveries();
-        return ResponseEntity.ok(responses);
-    }
-
     @GetMapping("/{id}")
-    @Tag(name = "Получить доставки по id")
-    public ResponseEntity<DeliveryResponse> findById(@PathVariable Long id) {
-        DeliveryResponse response = deliveryQueryService.getDelivery(id);
+    @Tag(name = "Получить свою доставку по id")
+    public ResponseEntity<DeliveryResponse> findById(@PathVariable Long id,
+                                                     @RequestHeader("X-User-Id") Long userId) {
+        DeliveryResponse response = deliveryQueryService.getDelivery(id, userId);
         return ResponseEntity.ok(response);
     }
 
-    @GetMapping("/my")
+    @GetMapping({"", "/my"})
     @Tag(name = "Все заказы пользователя")
     public ResponseEntity<List<DeliveryResponse>> getUserDeliveries(@RequestHeader("X-User-Id") Long userId) {
         log.info("Получение доставок пользователя: {}", userId);
@@ -64,8 +59,8 @@ public class DeliveryController {
 
     @GetMapping("/available")
     @Tag(name = "Найти доступные для доставки заказы")
-    public ResponseEntity<List<DeliveryResponse>> getAvailableDeliveries() {
-        List<DeliveryResponse> responses = deliveryQueryService.findAvailableDeliveries();
+    public ResponseEntity<List<AvailableDeliveryResponse>> getAvailableDeliveries() {
+        List<AvailableDeliveryResponse> responses = deliveryQueryService.findAvailableDeliveries();
         return ResponseEntity.ok(responses);
     }
 

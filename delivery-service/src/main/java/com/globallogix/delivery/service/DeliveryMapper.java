@@ -1,9 +1,9 @@
 package com.globallogix.delivery.service;
 
 
+import com.globallogix.delivery.dto.response.AvailableDeliveryResponse;
 import com.globallogix.delivery.dto.response.DeliveryResponse;
 import com.globallogix.delivery.entity.Delivery;
-import org.springframework.stereotype.Component;
 
 public class DeliveryMapper {
     public static DeliveryResponse mapToDeliveryResponse(Delivery delivery) {
@@ -21,5 +21,11 @@ public class DeliveryMapper {
                 .price(delivery.getPrice())
                 .id(delivery.getId())
                 .build();
+    }
+
+    public static AvailableDeliveryResponse mapToAvailableDeliveryResponse(Delivery delivery) {
+        return new AvailableDeliveryResponse(delivery.getId(), delivery.getFromAirport(), delivery.getToAirport(),
+                delivery.getDesiredDate(), delivery.getDeliveryDeadline(), delivery.getWeight(), delivery.getDimensions(),
+                delivery.getPrice(), delivery.getStatus());
     }
 }

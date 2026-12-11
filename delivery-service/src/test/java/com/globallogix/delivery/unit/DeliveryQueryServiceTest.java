@@ -59,7 +59,7 @@ class DeliveryQueryServiceTest {
 
         when(deliveryRepository.findById(deliveryId)).thenReturn(Optional.of(delivery));
 
-        DeliveryResponse result = deliveryQueryService.getDelivery(deliveryId);
+        DeliveryResponse result = deliveryQueryService.getDelivery(deliveryId, 123L);
 
         assertNotNull(result);
         assertEquals(deliveryId, result.id());
@@ -75,7 +75,7 @@ class DeliveryQueryServiceTest {
         when(deliveryRepository.findById(deliveryId)).thenReturn(Optional.empty());
 
         assertThrows(DeliveryNotFoundException.class, () ->
-                deliveryQueryService.getDelivery(deliveryId));
+                deliveryQueryService.getDelivery(deliveryId, 123L));
 
         verify(deliveryRepository).findById(deliveryId);
     }
@@ -86,7 +86,7 @@ class DeliveryQueryServiceTest {
         Delivery delivery1 = createTestDelivery(1L, DeliveryStatus.SEARCHING, userId, null);
         Delivery delivery2 = createTestDelivery(2L, DeliveryStatus.COURIER_FOUND, userId, 555L);
 
-        when(deliveryRepository.findBySenderId(userId)).thenReturn(List.of(delivery1, delivery2));
+        when(deliveryRepository.findBySenderIdOrCourierId(userId, userId)).thenReturn(List.of(delivery1, delivery2));
 
         List<DeliveryResponse> result = deliveryQueryService.getUserDeliveries(userId);
 
@@ -94,44 +94,19 @@ class DeliveryQueryServiceTest {
         assertEquals(2, result.size());
         assertEquals(userId, result.get(0).senderId());
         assertEquals(userId, result.get(1).senderId());
-        verify(deliveryRepository).findBySenderId(userId);
+        verify(deliveryRepository).findBySenderIdOrCourierId(userId, userId);
     }
 
     @Test
     void getUserDeliveries_PropagatesDatabaseFailure() {
         Long userId = 123L;
         var failure = new DataAccessResourceFailureException("Database unavailable");
-        when(deliveryRepository.findBySenderId(userId)).thenThrow(failure);
+        when(deliveryRepository.findBySenderIdOrCourierId(userId, userId)).thenThrow(failure);
 
         assertSame(failure, assertThrows(DataAccessResourceFailureException.class, () ->
                 deliveryQueryService.getUserDeliveries(userId)));
 
-        verify(deliveryRepository).findBySenderId(userId);
-    }
-
-    @Test
-    void getAllDeliveries_Success() {
-        Delivery delivery1 = createTestDelivery(1L, DeliveryStatus.SEARCHING, 123L, null);
-        Delivery delivery2 = createTestDelivery(2L, DeliveryStatus.IN_PROGRESS, 124L, 555L);
-
-        when(deliveryRepository.findAll()).thenReturn(List.of(delivery1, delivery2));
-
-        List<DeliveryResponse> result = deliveryQueryService.getAllDeliveries();
-
-        assertNotNull(result);
-        assertEquals(2, result.size());
-        verify(deliveryRepository).findAll();
-    }
-
-    @Test
-    void getAllDeliveries_PropagatesDatabaseFailure() {
-        var failure = new DataAccessResourceFailureException("Database unavailable");
-        when(deliveryRepository.findAll()).thenThrow(failure);
-
-        assertSame(failure, assertThrows(DataAccessResourceFailureException.class,
-                deliveryQueryService::getAllDeliveries));
-
-        verify(deliveryRepository).findAll();
+        verify(deliveryRepository).findBySenderIdOrCourierId(userId, userId);
     }
 
     @Test
@@ -142,7 +117,7 @@ class DeliveryQueryServiceTest {
         when(deliveryRepository.findByStatusAndCourierIdIsNull(DeliveryStatus.SEARCHING))
                 .thenReturn(List.of(delivery1, delivery2));
 
-        List<DeliveryResponse> result = deliveryQueryService.findAvailableDeliveries();
+        var result = deliveryQueryService.findAvailableDeliveries();
 
         assertNotNull(result);
         assertEquals(2, result.size());

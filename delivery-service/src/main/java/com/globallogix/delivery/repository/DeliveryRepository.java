@@ -17,7 +17,7 @@ import java.util.Optional;
 
 @Repository
 public interface DeliveryRepository extends JpaRepository<Delivery, Long> {
-    List<Delivery> findBySenderId(Long senderId);
+    List<Delivery> findBySenderIdOrCourierId(Long senderId, Long courierId);
     List<Delivery> findByStatusAndCourierIdIsNull(DeliveryStatus status);
 
     @Modifying(flushAutomatically = true, clearAutomatically = true)
