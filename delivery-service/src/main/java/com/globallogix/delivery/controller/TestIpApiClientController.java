@@ -1,7 +1,6 @@
 package com.globallogix.delivery.controller;
 
 
-import com.globallogix.delivery.annotations.GeoAudit;
 import com.globallogix.delivery.client.IpLocationLookup;
 import com.globallogix.delivery.client.IpApiResponse;
 import lombok.RequiredArgsConstructor;
@@ -24,7 +23,7 @@ public class TestIpApiClientController {
     private final IpLocationLookup ipApiClient;
 
     @GetMapping
-    public ResponseEntity<?> getUserLocation(@RequestHeader("X-Client-IP") String ip){
+    public ResponseEntity<?> getUserLocation(@RequestHeader(name = "X-Client-IP", required = false) String ip){
         Optional<IpApiResponse> response = ipApiClient.getUserLocationByIp(ip, "1");
         log.info("Response: {}", response);
         if (response.isPresent()){

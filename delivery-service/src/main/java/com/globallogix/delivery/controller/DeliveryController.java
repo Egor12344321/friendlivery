@@ -34,8 +34,7 @@ public class DeliveryController {
     @PostMapping
     @Tag(name = "Создать заказ")
     public ResponseEntity<DeliveryResponse> createDelivery(@RequestBody @Valid DeliveryRequest deliveryRequest,
-                                           @RequestHeader("X-User-Id") Long senderId, @RequestHeader("X-Forwarded-For") String ip) {
-        log.info("Получен IP-адрес: {}", ip);
+                                           @RequestHeader("X-User-Id") Long senderId) {
         log.info("Создание доставки пользователем: {}", senderId);
         DeliveryResponse response = deliveryCreationService.createDelivery(deliveryRequest, senderId);
         return ResponseEntity.status(HttpStatus.CREATED).body(response);
@@ -77,8 +76,7 @@ public class DeliveryController {
     @PostMapping("/{deliveryId}/confirm-handover")
     @Tag(name = "Подтверждение передачи доставки отправителем")
     public ResponseEntity<DeliveryResponse> confirmHandOver(@PathVariable Long deliveryId,
-                                                    @RequestHeader("X-User-Id") Long senderId,
-                                                            @RequestHeader("X-Forwarded-For") String ip) {
+                                                    @RequestHeader("X-User-Id") Long senderId) {
         log.info("Подтверждение передачи доставки {} отправителем {}", deliveryId, senderId);
         DeliveryResponse response = deliveryAssignmentService.confirmDeliveryBySender(deliveryId, senderId);
         return ResponseEntity.ok(response);
