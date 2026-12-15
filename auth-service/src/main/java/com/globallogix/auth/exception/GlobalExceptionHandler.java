@@ -8,14 +8,27 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.validation.FieldError;
+import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+
+import java.util.Map;
 
 @Slf4j
 @RestControllerAdvice
 @RequiredArgsConstructor
 public class GlobalExceptionHandler {
     private final RefreshCookies refreshCookies;
+
+    @ExceptionHandler(MethodArgumentNotValidException.class)
+    public ResponseEntity<Map<String, Object>> handleInvalidBody(MethodArgumentNotValidException error) {
+        var fields = error.getFieldErrors().stream().map(FieldError::getField).distinct().toList();
+        log.info("Проверка полей запроса не прошла: поля={}", fields);
+
+        return ResponseEntity.badRequest()
+                .body(Map.of("error", "Проверь поля запроса", "fields", fields));
+    }
 
     @ExceptionHandler(RefreshTokenConflictException.class)
     public ResponseEntity<AuthResponse> handleRefreshConflict(RefreshTokenConflictException error) {

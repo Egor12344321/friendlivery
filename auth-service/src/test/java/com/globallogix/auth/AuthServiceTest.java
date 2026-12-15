@@ -2,7 +2,7 @@ package com.globallogix.auth;
 
 
 import com.globallogix.auth.service.authorization.AuthService;
-import com.globallogix.auth.service.refresh.RedisServiceCrud;
+import com.globallogix.auth.service.refresh.RefreshTokenStore;
 import org.junit.jupiter.api.Test;
 
 import com.globallogix.auth.dto.request.AuthRequest;
@@ -12,7 +12,9 @@ import com.globallogix.auth.entity.User;
 import com.globallogix.auth.exception.InvalidCredentialsException;
 import com.globallogix.auth.repository.UserRepository;
 import com.globallogix.auth.security.JwtUtil;
+import com.globallogix.auth.security.TokenService.RefreshIdentity;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -22,6 +24,7 @@ import org.springframework.security.core.Authentication;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
 import java.util.Optional;
+import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -43,7 +46,7 @@ class AuthServiceTest {
     private AuthenticationManager authenticationManager;
 
     @Mock
-    private RedisServiceCrud redisServiceCrud;
+    private RefreshTokenStore refreshTokenStore;
 
     @InjectMocks
     private AuthService authService;
@@ -68,8 +71,8 @@ class AuthServiceTest {
         when(userRepository.findByUsername(request.getUsername())).thenReturn(Optional.empty());
         when(passwordEncoder.encode(request.getPassword())).thenReturn("encodedPassword");
         when(userRepository.save(any(User.class))).thenReturn(savedUser);
-        when(jwtUtil.generateToken(savedUser)).thenReturn("access-token");
-        when(jwtUtil.generateRefreshToken(savedUser)).thenReturn("refresh-token");
+        when(jwtUtil.generateToken(eq(savedUser), any(UUID.class))).thenReturn("access-token");
+        when(jwtUtil.generateRefreshToken(eq(savedUser), any(UUID.class))).thenReturn("refresh-token");
 
         AuthResponse result = authService.register(request);
 
@@ -82,9 +85,10 @@ class AuthServiceTest {
         verify(userRepository).findByEmail(request.getEmail());
         verify(userRepository).findByUsername(request.getUsername());
         verify(userRepository).save(any(User.class));
-        verify(jwtUtil).generateToken(savedUser);
-        verify(jwtUtil).generateRefreshToken(savedUser);
-        verify(redisServiceCrud).saveRefreshToCache("refresh-token", "testuser");
+        var session = ArgumentCaptor.forClass(UUID.class);
+        verify(refreshTokenStore).saveSession(session.capture(), eq("refresh-token"));
+        verify(jwtUtil).generateToken(savedUser, session.getValue());
+        verify(jwtUtil).generateRefreshToken(savedUser, session.getValue());
     }
 
     @Test
@@ -140,8 +144,8 @@ class AuthServiceTest {
         when(authentication.getPrincipal()).thenReturn(user);
         when(authenticationManager.authenticate(any(UsernamePasswordAuthenticationToken.class)))
                 .thenReturn(authentication);
-        when(jwtUtil.generateToken(user)).thenReturn("access-token");
-        when(jwtUtil.generateRefreshToken(user)).thenReturn("refresh-token");
+        when(jwtUtil.generateToken(eq(user), any(UUID.class))).thenReturn("access-token");
+        when(jwtUtil.generateRefreshToken(eq(user), any(UUID.class))).thenReturn("refresh-token");
 
         AuthResponse result = authService.authenticate(request);
 
@@ -151,9 +155,10 @@ class AuthServiceTest {
         assertEquals("testuser", result.getUsername());
         assertEquals("test@example.com", result.getEmail());
         verify(authenticationManager).authenticate(any(UsernamePasswordAuthenticationToken.class));
-        verify(jwtUtil).generateToken(user);
-        verify(jwtUtil).generateRefreshToken(user);
-        verify(redisServiceCrud).saveRefreshToCache("refresh-token", "testuser");
+        var session = ArgumentCaptor.forClass(UUID.class);
+        verify(refreshTokenStore).saveSession(session.capture(), eq("refresh-token"));
+        verify(jwtUtil).generateToken(user, session.getValue());
+        verify(jwtUtil).generateRefreshToken(user, session.getValue());
     }
 
     @Test
@@ -170,19 +175,29 @@ class AuthServiceTest {
 
         assertEquals("Неправильный логин или пароль", exception.getMessage());
         verify(authenticationManager).authenticate(any(UsernamePasswordAuthenticationToken.class));
-        verify(jwtUtil, never()).generateToken(any());
+        verify(jwtUtil, never()).generateToken(any(), any());
     }
 
     @Test
     void logout() {
         String token = "jwt-token";
-        String username = "testuser";
+        UUID sessionId = UUID.randomUUID();
 
-        when(jwtUtil.findRefreshSubject(token)).thenReturn(Optional.of(username));
+        when(jwtUtil.findRefreshIdentity(token)).thenReturn(Optional.of(new RefreshIdentity("testuser", sessionId)));
 
         authService.logout(token);
 
-        verify(jwtUtil).findRefreshSubject(token);
-        verify(redisServiceCrud).deleteIfMatches(username, token);
+        verify(refreshTokenStore).deleteSession(sessionId);
+        verifyNoMoreInteractions(refreshTokenStore);
+    }
+
+    @Test
+    void logoutWithInvalidRefreshLeavesSessionsAlone() {
+        String token = "invalid-token";
+        when(jwtUtil.findRefreshIdentity(token)).thenReturn(Optional.empty());
+
+        authService.logout(token);
+
+        verifyNoInteractions(refreshTokenStore);
     }
 }

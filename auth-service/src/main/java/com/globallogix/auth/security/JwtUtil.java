@@ -23,6 +23,7 @@ import java.util.UUID;
 @Component
 public class JwtUtil implements TokenService {
     private static final String TOKEN_TYPE = "type";
+    private static final String SESSION_ID = "sid";
     private static final String ACCESS = "access";
     private static final String REFRESH = "refresh";
 
@@ -44,41 +45,54 @@ public class JwtUtil implements TokenService {
 
     @Override
     public Optional<String> findAccessSubject(String token) {
-        return findSubject(token, ACCESS);
+        return readClaims(token)
+                .filter(claims -> ACCESS.equals(claims.get(TOKEN_TYPE)))
+                .map(Claims::getSubject);
     }
 
     @Override
-    public Optional<String> findRefreshSubject(String token) {
-        return findSubject(token, REFRESH);
+    public Optional<RefreshIdentity> findRefreshIdentity(String token) {
+        return readClaims(token).flatMap(this::refreshIdentity);
     }
 
-    private Optional<String> findSubject(String token, String expectedType) {
+    private Optional<Claims> readClaims(String token) {
         try {
             Claims claims = Jwts.parserBuilder()
                     .setSigningKey(signingKey)
                     .build()
                     .parseClaimsJws(token)
                     .getBody();
-            Object type = claims.get(TOKEN_TYPE);
-            // Existing refresh tokens have no type and are still checked against Redis.
-            boolean legacyRefresh = REFRESH.equals(expectedType) && type == null;
-            if (claims.getExpiration() == null || (!expectedType.equals(type) && !legacyRefresh)) {
+            if (claims.getExpiration() == null || !StringUtils.hasText(claims.getSubject())) {
                 return Optional.empty();
             }
-            return Optional.ofNullable(claims.getSubject()).filter(StringUtils::hasText);
+            return Optional.of(claims);
         } catch (JwtException | IllegalArgumentException invalidToken) {
             return Optional.empty();
         }
     }
 
+    private Optional<RefreshIdentity> refreshIdentity(Claims claims) {
+        Object sessionId = claims.get(SESSION_ID);
+        if (!REFRESH.equals(claims.get(TOKEN_TYPE)) || !(sessionId instanceof String id)) {
+            return Optional.empty();
+        }
+
+        try {
+            return Optional.of(new RefreshIdentity(claims.getSubject(), UUID.fromString(id)));
+        } catch (IllegalArgumentException invalidSessionId) {
+            return Optional.empty();
+        }
+    }
+
     @Override
-    public String generateToken(User userDetails) {
+    public String generateToken(User userDetails, UUID sessionId) {
         Map<String, Object> claims = new HashMap<>();
         List<String> roles = userDetails.getAuthorities().stream()
                 .map(GrantedAuthority::getAuthority)
                 .toList();
         claims.put("roles", roles);
         claims.put(TOKEN_TYPE, ACCESS);
+        claims.put(SESSION_ID, sessionId.toString());
         claims.put("userId", userDetails.getId());
         claims.put("verificationStatus", userDetails.getVerificationStatus().name());
         return Jwts.builder()
@@ -91,9 +105,11 @@ public class JwtUtil implements TokenService {
     }
 
     @Override
-    public String generateRefreshToken(User userDetails) {
+    public String generateRefreshToken(User userDetails, UUID sessionId) {
         return Jwts.builder()
                 .claim(TOKEN_TYPE, REFRESH)
+                .claim(SESSION_ID, sessionId.toString())
+                // sid остаётся прежним при обновлении, а jti уникален для каждого refresh-токена.
                 .setId(UUID.randomUUID().toString())
                 .setSubject(userDetails.getUsername())
                 .setIssuedAt(new Date())

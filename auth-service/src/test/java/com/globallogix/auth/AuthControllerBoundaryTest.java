@@ -13,6 +13,8 @@ import com.globallogix.auth.service.refresh.RefreshTokenOperations;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import java.util.Optional;
 
@@ -20,10 +22,27 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 class AuthControllerBoundaryTest {
+
+    @Test
+    void invalidLoginReturnsBadRequestWithMissingFields() throws Exception {
+        var cookies = new RefreshCookies(true, 604_800_000L);
+        var controller = new AuthController(mock(AuthOperations.class), mock(RefreshTokenOperations.class), cookies);
+
+        MockMvcBuilders.standaloneSetup(controller)
+                .setControllerAdvice(new GlobalExceptionHandler(cookies))
+                .build()
+                .perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.fields", containsInAnyOrder("username", "password")));
+    }
 
     @Test
     void registrationKeepsTheRefreshTokenInAnHttpOnlyCookie() {

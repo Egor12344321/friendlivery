@@ -1,14 +1,16 @@
 package com.globallogix.auth.service.refresh;
 
+import java.util.UUID;
+
 public interface RefreshTokenStore {
 
     enum RotationResult {
         REPLACED, MISSING, MISMATCH
     }
 
-    void saveRefreshToCache(String token, String username);
+    void saveSession(UUID sessionId, String refreshToken);
 
-    RotationResult rotateIfMatches(String username, String expectedToken, String newToken);
+    RotationResult rotateIfMatches(UUID sessionId, String expectedToken, String newToken);
 
-    void deleteIfMatches(String username, String expectedToken);
+    void deleteSession(UUID sessionId);
 }

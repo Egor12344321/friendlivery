@@ -12,30 +12,38 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
+import java.util.UUID;
+
 @Service
 @Slf4j
 @RequiredArgsConstructor
 public class RefreshTokenService implements RefreshTokenOperations {
-    private final RefreshTokenStore redisServiceCrud;
+    private final RefreshTokenStore refreshTokenStore;
     private final UserRepository userRepository;
     private final TokenService jwtUtil;
 
     @Override
     public UpdateTokens updateTokens(String refresh) {
-        String username = jwtUtil.findRefreshSubject(refresh)
+        TokenService.RefreshIdentity identity = jwtUtil.findRefreshIdentity(refresh)
                 .orElseThrow(() -> new InvalidTokenRefreshException("Недействительный refresh-токен"));
-        User user = userRepository.findByUsername(username)
+        User user = userRepository.findByUsername(identity.username())
                 .orElseThrow(() -> new UserNotFoundException("Пользователь с таким username не найден"));
-        String updatedAccess = jwtUtil.generateToken(user);
-        String updatedRefresh = jwtUtil.generateRefreshToken(user);
-        return switch (redisServiceCrud.rotateIfMatches(username, refresh, updatedRefresh)) {
+
+        UUID sessionId = identity.sessionId();
+        String updatedAccess = jwtUtil.generateToken(user, sessionId);
+        String updatedRefresh = jwtUtil.generateRefreshToken(user, sessionId);
+
+        // Новый refresh получает прежний sid. Хеш меняется в той же записи Redis.
+        RefreshTokenStore.RotationResult result = refreshTokenStore.rotateIfMatches(sessionId, refresh, updatedRefresh);
+
+        return switch (result) {
             case MISSING -> throw new TokenNotFoundException("Токен не найден");
             case MISMATCH -> {
-                log.debug("Refresh session already changed");
+                log.debug("Refresh-токен этой сессии уже заменён: userId={}", user.getId());
                 throw new RefreshTokenConflictException("Refresh-сессия уже обновлена");
             }
             case REPLACED -> {
-                log.info("Tokens refreshed for userId={}", user.getId());
+                log.info("Токены сессии обновлены: userId={}", user.getId());
                 yield UpdateTokens.builder()
                         .accessToken(updatedAccess)
                         .refreshToken(updatedRefresh)

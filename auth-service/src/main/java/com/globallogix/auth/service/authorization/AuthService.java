@@ -21,6 +21,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Set;
+import java.util.UUID;
 
 @Slf4j
 @Service
@@ -30,7 +31,7 @@ public class AuthService implements AuthOperations {
     private final PasswordEncoder passwordEncoder;
     private final TokenService jwtUtil;
     private final AuthenticationManager authenticationManager;
-    private final RefreshTokenStore redisServiceCrud;
+    private final RefreshTokenStore refreshTokenStore;
 
     @Transactional
     @Override
@@ -57,29 +58,25 @@ public class AuthService implements AuthOperations {
         User savedUser = userRepository.save(user);
 
         log.info("Пользователь {} успешно зарегистрирован", savedUser.getId());
-        return createAuthResponse(savedUser);
+        return openSession(savedUser, "Пользователь зарегистрирован");
 
     }
 
-    public AuthResponse createAuthResponse(User savedUser){
-        String jwtToken = jwtUtil.generateToken(savedUser);
-        log.info("AccessToken generated successfully");
-
-        String refreshToken = jwtUtil.generateRefreshToken(savedUser);
-        log.info("RefreshToken generated successfully");
-
-
-        redisServiceCrud.saveRefreshToCache(refreshToken, savedUser.getUsername());
-        log.info("Refresh token saved in cache successfully");
-
+    private AuthResponse openSession(User user, String message) {
+        // Каждый вход создаёт ключ сессии, даже если у пользователя уже есть другие сессии.
+        UUID sessionId = UUID.randomUUID();
+        String accessToken = jwtUtil.generateToken(user, sessionId);
+        String refreshToken = jwtUtil.generateRefreshToken(user, sessionId);
+        refreshTokenStore.saveSession(sessionId, refreshToken);
+        log.info("Открыта сессия пользователя: userId={}", user.getId());
 
         return AuthResponse.builder()
-                .accessToken(jwtToken)
+                .accessToken(accessToken)
                 .refreshToken(refreshToken)
-                .username(savedUser.getUsername())
-                .email(savedUser.getEmail())
+                .username(user.getUsername())
+                .email(user.getEmail())
                 .type("Bearer")
-                .message("Пользователь зарегистрирован")
+                .message(message)
                 .build();
     }
 
@@ -95,21 +92,7 @@ public class AuthService implements AuthOperations {
             );
 
             User user = (User) authentication.getPrincipal();
-            String jwtToken = jwtUtil.generateToken(user);
-            log.info("Access token generated successfully");
-            String refreshToken = jwtUtil.generateRefreshToken(user);
-            log.info("Refresh token generated successfully");
-            redisServiceCrud.saveRefreshToCache(refreshToken, user.getUsername());
-            log.info("Refresh token saved to cache");
-
-            return AuthResponse.builder()
-                    .accessToken(jwtToken)
-                    .refreshToken(refreshToken)
-                    .type("Bearer")
-                    .username(user.getUsername())
-                    .email(user.getEmail())
-                    .message("Успешная аутентификация")
-                    .build();
+            return openSession(user, "Успешная аутентификация");
         } catch (AuthenticationException e){
             throw new InvalidCredentialsException("Неправильный логин или пароль");
         }
@@ -117,9 +100,10 @@ public class AuthService implements AuthOperations {
 
 
     @Override
-    public void logout(String token){
-        jwtUtil.findRefreshSubject(token)
-                .ifPresent(username -> redisServiceCrud.deleteIfMatches(username, token));
+    public void logout(String token) {
+        // Выход закрывает эту сессию, даже если параллельный refresh уже сменил её токен.
+        jwtUtil.findRefreshIdentity(token)
+                .ifPresent(identity -> refreshTokenStore.deleteSession(identity.sessionId()));
     }
 
 }
