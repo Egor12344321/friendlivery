@@ -34,6 +34,11 @@ public class DeliveryEventOutbox implements EventPublisher {
     }
 
     @Override
+    public void enqueueDeliveryPickedUp(Delivery delivery) {
+        enqueue("delivery.picked-up", "DELIVERY_PICKED_UP", delivery);
+    }
+
+    @Override
     public void enqueueDeliveryCompleted(Delivery delivery) {
         enqueue("delivery.completed", "DELIVERY_COMPLETED", delivery);
     }
@@ -56,6 +61,9 @@ public class DeliveryEventOutbox implements EventPublisher {
         event.setFromAirport(delivery.getFromAirport());
         event.setToAirport(delivery.getToAirport());
         event.setDeliveryDeadline(delivery.getDeliveryDeadline());
+        if ("DELIVERY_CREATED".equals(eventType)) {
+            event.setWeight(delivery.getWeight());
+        }
 
         try {
             String payload = objectMapper.writeValueAsString(event);

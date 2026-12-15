@@ -22,7 +22,7 @@ public class FlightKafkaListener {
         DeliveryEventDto event = record.value();
         matchingService.findMatchingCouriers(new DeliveryMatchRequest(event.getEventType(), event.getDeliveryId(),
                 event.getTimestamp(), event.getSenderId(), event.getPrice(), event.getFromAirport(),
-                event.getToAirport(), event.getDeliveryDeadline()));
+                event.getToAirport(), event.getDeliveryDeadline(), event.getWeight()));
     }
 
 }

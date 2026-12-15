@@ -1,17 +1,16 @@
 package com.globallogix.flight;
 
-
-import com.globallogix.flight.service.MatchingService;
-import org.junit.jupiter.api.Test;
-
 import com.globallogix.flight.dto.DeliveryDto;
 import com.globallogix.flight.entity.CourierProfile;
 import com.globallogix.flight.entity.CourierRoute;
+import com.globallogix.flight.exception.custom_exceptions.ProfileNotFoundException;
+import com.globallogix.flight.repository.CourierProfileRepository;
+import com.globallogix.flight.repository.CourierRouteRepository;
 import com.globallogix.flight.service.CourierNotificationPublisher;
 import com.globallogix.flight.service.DeliveryAvailability;
 import com.globallogix.flight.service.DeliveryMatchRequest;
-import com.globallogix.flight.repository.CourierProfileRepository;
-import com.globallogix.flight.repository.CourierRouteRepository;
+import com.globallogix.flight.service.MatchingService;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
@@ -21,15 +20,21 @@ import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
 
-import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.ArgumentMatchers.*;
-import static org.mockito.Mockito.*;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class MatchingServiceTest {
+    private static final long COURIER_ID = 1L;
+    private static final LocalDate DEADLINE = LocalDate.now().plusDays(5);
 
     @Mock
-    private DeliveryAvailability deliveryClient;
+    private DeliveryAvailability deliveryAvailability;
 
     @Mock
     private CourierProfileRepository courierProfileRepository;
@@ -44,119 +49,88 @@ class MatchingServiceTest {
     private MatchingService matchingService;
 
     @Test
-    void findMatchingDeliveries() {
-        Long courierId = 1L;
+    void matchesAirportsAndDeadlineOnTheSameRoute() {
+        var matching = delivery(10L, DEADLINE.plusDays(2), 3.0);
+        var tooEarly = delivery(11L, DEADLINE, 3.0);
+        var tooHeavy = delivery(12L, DEADLINE.plusDays(2), 11.0);
 
-        CourierProfile profile = new CourierProfile();
-        profile.setMaxWeight(10.0);
+        when(courierProfileRepository.findById(COURIER_ID)).thenReturn(Optional.of(profile(COURIER_ID, 10.0)));
+        when(courierRouteRepository.findUpcomingRoutes(eq(COURIER_ID), any())).thenReturn(List.of(
+                route("SVO", "JFK", DEADLINE.plusDays(2)),
+                route("LED", "CDG", DEADLINE.minusDays(1))));
+        when(deliveryAvailability.getAvailableDeliveries()).thenReturn(List.of(matching, tooEarly, tooHeavy));
 
-        CourierRoute route = new CourierRoute();
-        route.setDepartureAirport("SVO");
-        route.setArrivalAirport("JFK");
-        route.setFlightDate(LocalDate.now().plusDays(5));
-
-        DeliveryDto matchingDelivery = new DeliveryDto();
-        matchingDelivery.setFromAirport("SVO");
-        matchingDelivery.setToAirport("JFK");
-        matchingDelivery.setWeight(5.0);
-        matchingDelivery.setDeliveryDeadline(LocalDate.now().plusDays(7));
-
-        DeliveryDto nonMatchingDelivery = new DeliveryDto();
-        nonMatchingDelivery.setFromAirport("LED");
-        nonMatchingDelivery.setToAirport("CDG");
-        nonMatchingDelivery.setWeight(15.0);
-        nonMatchingDelivery.setDeliveryDeadline(LocalDate.now().plusDays(1));
-
-        when(courierProfileRepository.findById(courierId)).thenReturn(Optional.of(profile));
-        when(courierRouteRepository.findByUserId(courierId)).thenReturn(Optional.of(List.of(route)));
-        when(deliveryClient.getAvailableDeliveries()).thenReturn(List.of(matchingDelivery, nonMatchingDelivery));
-
-        List<DeliveryDto> result = matchingService.findMatchingDeliveries(courierId);
-
-        assertNotNull(result);
-        assertEquals(1, result.size());
-        assertEquals("SVO", result.get(0).getFromAirport());
-        verify(courierProfileRepository).findById(courierId);
-        verify(courierRouteRepository).findByUserId(courierId);
-        verify(deliveryClient).getAvailableDeliveries();
+        assertThat(matchingService.findMatchingDeliveries(COURIER_ID)).containsExactly(matching);
     }
 
     @Test
-    void findMatchingCouriers() {
-        DeliveryMatchRequest event = new DeliveryMatchRequest(null, 1L, null, null, null,
-                "SVO", "JFK", LocalDate.parse("2025-12-12"));
+    void reportsMissingProfileBeforeMakingTheDeliveryRequest() {
+        when(courierProfileRepository.findById(COURIER_ID)).thenReturn(Optional.empty());
 
-        CourierRoute matchingRoute = new CourierRoute();
-        matchingRoute.setUserId(123L);
-        matchingRoute.setDepartureAirport("SVO");
-        matchingRoute.setArrivalAirport("JFK");
-        matchingRoute.setFlightDate(LocalDate.parse("2025-11-11"));
+        assertThatThrownBy(() -> matchingService.findMatchingDeliveries(COURIER_ID))
+                .isInstanceOf(ProfileNotFoundException.class);
+        verifyNoInteractions(deliveryAvailability, courierRouteRepository);
+    }
 
-        CourierRoute nonMatchingRoute = new CourierRoute();
-        nonMatchingRoute.setUserId(456L);
-        nonMatchingRoute.setDepartureAirport("LED");
-        nonMatchingRoute.setArrivalAirport("CDG");
-        nonMatchingRoute.setFlightDate(LocalDate.parse("2024-11-11"));
+    @Test
+    void handlesLegacyProfileWithoutWeightLimit() {
+        when(courierProfileRepository.findById(COURIER_ID)).thenReturn(Optional.of(profile(COURIER_ID, null)));
+        when(courierRouteRepository.findUpcomingRoutes(eq(COURIER_ID), any()))
+                .thenReturn(List.of(route("SVO", "JFK", DEADLINE)));
+        when(deliveryAvailability.getAvailableDeliveries()).thenReturn(List.of(delivery(10L, DEADLINE, 3.0)));
 
-        when(courierRouteRepository.findAll()).thenReturn(List.of(matchingRoute, nonMatchingRoute));
+        assertThat(matchingService.findMatchingDeliveries(COURIER_ID)).isEmpty();
+    }
+
+    @Test
+    void sendsOnlyToCandidatesWhoCanCarryThePackage() {
+        var event = event(4.0);
+        when(courierRouteRepository.findProfilesForNotification(eq("SVO"), eq("JFK"), any(), eq(DEADLINE)))
+                .thenReturn(List.of(profile(15L, 4.0), profile(16L, 3.0), profile(17L, null)));
 
         matchingService.findMatchingCouriers(event);
 
-        verify(notificationPublisher).notifyMatchedCourier(123L, event);
-        verify(courierRouteRepository).findAll();
+        verify(notificationPublisher).notifyMatchedCouriers(List.of(15L), event);
+        verifyNoInteractions(deliveryAvailability);
     }
 
     @Test
-    void findMatchingCouriers_NoRoutes() {
-        DeliveryMatchRequest event = new DeliveryMatchRequest(null, 1L, null, null, null,
-                null, null, null);
-
-        when(courierRouteRepository.findAll()).thenReturn(List.of());
+    void usesAvailableDeliveryWeightForAnOlderEvent() {
+        var event = event(null);
+        when(courierRouteRepository.findProfilesForNotification(eq("SVO"), eq("JFK"), any(), eq(DEADLINE)))
+                .thenReturn(List.of(profile(15L, 4.0)));
+        when(deliveryAvailability.getAvailableDeliveries()).thenReturn(List.of(
+                delivery(99L, DEADLINE, 1.0), delivery(event.deliveryId(), DEADLINE, 3.0)));
 
         matchingService.findMatchingCouriers(event);
 
-        verify(courierRouteRepository).findAll();
-        verifyNoInteractions(notificationPublisher);
+        verify(notificationPublisher).notifyMatchedCouriers(List.of(15L), event);
     }
 
-    @Test
-    void matchesAirports() {
-        DeliveryDto delivery = new DeliveryDto();
+    private CourierProfile profile(Long userId, Double maxWeight) {
+        return CourierProfile.builder().userId(userId).maxWeight(maxWeight).build();
+    }
+
+    private CourierRoute route(String fromAirport, String toAirport, LocalDate flightDate) {
+        return CourierRoute.builder()
+                .departureAirport(fromAirport)
+                .arrivalAirport(toAirport)
+                .flightDate(flightDate)
+                .build();
+    }
+
+    private DeliveryDto delivery(Long id, LocalDate deadline, Double weight) {
+        var delivery = new DeliveryDto();
+        delivery.setId(id);
         delivery.setFromAirport("SVO");
         delivery.setToAirport("JFK");
-
-        CourierRoute route = new CourierRoute();
-        route.setDepartureAirport("SVO");
-        route.setArrivalAirport("JFK");
-
-        boolean result = matchingService.matchesAirports(delivery, List.of(route));
-
-        assertTrue(result);
+        delivery.setDeliveryDeadline(deadline);
+        delivery.setWeight(weight);
+        return delivery;
     }
 
-    @Test
-    void matchesWeight() {
-        DeliveryDto delivery = new DeliveryDto();
-        delivery.setWeight(5.0);
-
-        CourierProfile profile = new CourierProfile();
-        profile.setMaxWeight(10.0);
-
-        boolean result = matchingService.matchesWeight(delivery, profile);
-
-        assertTrue(result);
-    }
-
-    @Test
-    void matchesRoutes() {
-        DeliveryDto delivery = new DeliveryDto();
-        delivery.setDeliveryDeadline(LocalDate.now().plusDays(7));
-
-        CourierRoute route = new CourierRoute();
-        route.setFlightDate(LocalDate.now().plusDays(5));
-
-        boolean result = matchingService.matchesRoutes(delivery, List.of(route));
-
-        assertTrue(result);
+    private DeliveryMatchRequest event(Double weight) {
+        return new DeliveryMatchRequest("DELIVERY_CREATED", 10L, null, 2L, null,
+                "SVO", "JFK", DEADLINE, weight);
     }
 }

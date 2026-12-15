@@ -1,5 +1,6 @@
 package com.globallogix.flight.kafka.events;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import lombok.AllArgsConstructor;
 import lombok.Data;
 
@@ -20,6 +21,8 @@ public class DeliveryEventDto {
     private String fromAirport;
     private String toAirport;
     private LocalDate deliveryDeadline;
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private Double weight;
 
 
     public DeliveryEventDto() {

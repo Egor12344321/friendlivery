@@ -25,7 +25,7 @@ public class ChatMessage {
     @JoinColumn(name = "chat_id")
     private Chat chat;
 
-    @Column(name = "sender_id", nullable = false)
+    @Column(name = "sender_id")
     private Long senderId;
 
     @Column(name = "message_text", nullable = false)
@@ -34,6 +34,9 @@ public class ChatMessage {
     @Enumerated(EnumType.STRING)
     @Column(name = "message_type")
     private MessageType messageType = MessageType.MESSAGE;
+
+    @Column(name = "system_event")
+    private String systemEvent;
 
     @CreationTimestamp
     @Column(name = "created_at")

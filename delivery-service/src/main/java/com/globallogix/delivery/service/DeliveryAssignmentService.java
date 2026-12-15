@@ -124,7 +124,9 @@ public class DeliveryAssignmentService implements DeliveryLifecycle {
         delivery.setHandoverTokenExpiresAt(null);
         delivery.setCourierAcceptedAt(LocalDateTime.now());
         delivery.setStatus(DeliveryStatus.IN_PROGRESS);
-        return DeliveryMapper.mapToDeliveryResponse(deliveryRepository.save(delivery));
+        Delivery savedDelivery = deliveryRepository.save(delivery);
+        eventPublisher.enqueueDeliveryPickedUp(savedDelivery);
+        return DeliveryMapper.mapToDeliveryResponse(savedDelivery);
     }
 
     private void requireValidHandoverToken(Delivery delivery, Long courierId, String token) {

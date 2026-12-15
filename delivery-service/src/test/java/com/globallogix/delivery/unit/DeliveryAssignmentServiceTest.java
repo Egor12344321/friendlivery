@@ -226,6 +226,7 @@ class DeliveryAssignmentServiceTest {
         assertNull(delivery.getHandoverTokenExpiresAt());
         verify(deliveryRepository).findByIdForUpdate(deliveryId);
         verify(deliveryRepository).save(any(Delivery.class));
+        verify(eventPublisher).enqueueDeliveryPickedUp(delivery);
     }
 
     @Test
@@ -243,6 +244,7 @@ class DeliveryAssignmentServiceTest {
         assertEquals(handoverTokens.hash(token), delivery.getHandoverTokenHash());
         verify(pickupPaymentClient).captureForPickup(1L, 555L);
         verify(deliveryRepository, never()).save(any());
+        verifyNoInteractions(eventPublisher);
     }
 
     @Test
@@ -255,6 +257,7 @@ class DeliveryAssignmentServiceTest {
         assertEquals(DeliveryStatus.IN_PROGRESS, result.status());
         verifyNoInteractions(pickupPaymentClient);
         verify(deliveryRepository, never()).save(any());
+        verifyNoInteractions(eventPublisher);
     }
 
     @Test

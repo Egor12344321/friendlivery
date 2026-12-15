@@ -24,6 +24,20 @@ spring:
           predicates:
             - Path=/api/couriers/**, /api/matching/**
 
+        - id: chat-websocket
+          uri: ws://chat-service:8080
+          predicates:
+            - Path=/api/chats/ws
+            - Method=GET
+            - "Header=Upgrade, (?i)^websocket$"
+          filters:
+            - PreserveHostHeader
+
+        - id: chat-service
+          uri: http://chat-service:8080
+          predicates:
+            - Path=/api/chats/**
+
 
   redis:
     host: redis-cache

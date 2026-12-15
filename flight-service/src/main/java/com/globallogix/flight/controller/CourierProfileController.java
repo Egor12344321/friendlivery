@@ -12,8 +12,6 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.http.HttpStatus;
-import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -28,14 +26,10 @@ public class CourierProfileController {
     private final CourierRoutes courierRouteService;
 
     @PostMapping("/profile")
-    @Operation(description = "Создать профиля курьера")
-    public ResponseEntity<?> createProfile(@RequestHeader("X-User-Id") Long userId, @RequestHeader("X-User-Verification-Status") String verificationStatus, @RequestBody CreateCourierProfileRequest request){
-        log.debug("FLIGHT-CONTROLLER: Controller get request to creation courier-profile for user: {}", userId);
-        if (verificationStatus.equals("VERIFIED")) {
-            return ResponseEntity.ok(courierProfileService.createOrUpdateProfile(userId, request));
-        } else {
-            return ResponseEntity.status(HttpStatus.BAD_REQUEST).body("/api/kyc/passport/verification");
-        }
+    @Operation(description = "Создать или обновить профиль курьера")
+    public CourierProfile createProfile(@RequestHeader("X-User-Id") Long userId,
+                                        @RequestBody @Valid CreateCourierProfileRequest request) {
+        return courierProfileService.createOrUpdateProfile(userId, request);
     }
     @GetMapping("/profile")
     @Operation(description = "Получить профиль курьера по id")

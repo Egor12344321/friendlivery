@@ -12,5 +12,6 @@ public record DeliveryMatchRequest(
         BigDecimal price,
         String fromAirport,
         String toAirport,
-        LocalDate deliveryDeadline
+        LocalDate deliveryDeadline,
+        Double weight
 ) {}
