@@ -1,0 +1,118 @@
+{
+  "info": {
+    "name": "Friendlivery — быстрый прогон",
+    "description": "Открой Run → Functional, оставь все запросы и одну итерацию. При первом запуске коллекция создаёт тестовую учётку, затем входит и проверяет список доставок. Включи Keep variable values, чтобы последующие прогоны использовали ту же учётку. Данные нужны только для тестового стенда.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "friendliveryStandUrl", "value": "http://111.88.82.210" },
+    { "key": "smokeUsername", "value": "" },
+    { "key": "smokePassword", "value": "", "type": "secret" },
+    { "key": "smokeRegistered", "value": "false" }
+  ],
+  "item": [
+    {
+      "name": "01 — Создать тестовую учётку один раз",
+      "request": {
+        "method": "POST",
+        "auth": { "type": "noauth" },
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{{smokeRegisterBody}}", "options": { "raw": { "language": "json" } } },
+        "url": "{{friendliveryStandUrl}}/api/auth/register"
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": { "type": "text/javascript", "exec": [
+            "if (pm.collectionVariables.get('smokeRegistered') === 'true') {",
+            "    pm.execution.skipRequest();",
+            "} else {",
+            "    const id = pm.variables.replaceIn('{{$guid}}').replace(/-/g, '');",
+            "    const username = 'smoke_' + id.slice(0, 20);",
+            "    const password = pm.variables.replaceIn('{{$guid}}');",
+            "    const phoneSuffix = String(parseInt(id.slice(-10), 16)).padStart(13, '0').slice(-7);",
+            "",
+            "    pm.collectionVariables.set('smokeUsername', username);",
+            "    pm.collectionVariables.set('smokePassword', password);",
+            "    pm.variables.set('smokeRegisterBody', JSON.stringify({",
+            "        username, password, email: username + '@friendlivery.example',",
+            "        phoneNumber: '+1000' + phoneSuffix, firstName: 'Test', lastName: 'Smoke'",
+            "    }));",
+            "}"
+          ] }
+        },
+        {
+          "listen": "test",
+          "script": { "type": "text/javascript", "exec": [
+            "const registered = [200, 201].includes(pm.response.code);",
+            "pm.test('Тестовая учётка создана', () => pm.expect(registered).to.equal(true));",
+            "if (registered) {",
+            "    pm.collectionVariables.set('smokeRegistered', 'true');",
+            "} else {",
+            "    pm.execution.setNextRequest(null);",
+            "}"
+          ] }
+        }
+      ]
+    },
+    {
+      "name": "02 — Войти и сохранить токен на время прогона",
+      "request": {
+        "method": "POST",
+        "auth": { "type": "noauth" },
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{{smokeLoginBody}}", "options": { "raw": { "language": "json" } } },
+        "url": "{{friendliveryStandUrl}}/api/auth/login"
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": { "type": "text/javascript", "exec": [
+            "const username = pm.collectionVariables.get('smokeUsername');",
+            "const password = pm.collectionVariables.get('smokePassword');",
+            "if (!username || !password) throw new Error('Сначала прогони шаг создания тестовой учётки');",
+            "pm.variables.unset('smokeAccessToken');",
+            "pm.variables.set('smokeLoginBody', JSON.stringify({ username, password }));"
+          ] }
+        },
+        {
+          "listen": "test",
+          "script": { "type": "text/javascript", "exec": [
+            "pm.test('Вход успешен', () => pm.response.to.have.status(200));",
+            "if (pm.response.code === 200) {",
+            "    const token = pm.response.json().accessToken;",
+            "    pm.test('Сервер выдал accessToken', () => pm.expect(token).to.be.a('string').and.not.be.empty);",
+            "    if (typeof token === 'string' && token) pm.variables.set('smokeAccessToken', token);",
+            "    else pm.execution.setNextRequest(null);",
+            "} else {",
+            "    pm.execution.setNextRequest(null);",
+            "}"
+          ] }
+        }
+      ]
+    },
+    {
+      "name": "03 — Проверить список своих доставок",
+      "request": {
+        "method": "GET",
+        "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{smokeAccessToken}}", "type": "string" }] },
+        "url": "{{friendliveryStandUrl}}/api/deliveries/my"
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": { "type": "text/javascript", "exec": [
+            "if (!pm.variables.get('smokeAccessToken')) throw new Error('Запусти коллекцию целиком через Run');"
+          ] }
+        },
+        {
+          "listen": "test",
+          "script": { "type": "text/javascript", "exec": [
+            "pm.test('Список доставок доступен', () => pm.response.to.have.status(200));",
+            "pm.test('Ответ содержит список доставок', () => pm.expect(pm.response.json()).to.be.an('array'));"
+          ] }
+        }
+      ]
+    }
+  ]
+}

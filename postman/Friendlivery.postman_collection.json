@@ -1,0 +1,238 @@
+{
+  "info": {
+    "name": "Friendlivery — проверка API",
+    "description": "Импортируй коллекцию, заполни username и password тестовой учётки в Variables и запусти папку «Основная проверка». Для новой учётки заполни также email и уникальный тестовый phoneNumber, установи registerTestAccount=true и отправь запрос регистрации один раз. Флаг сбросится перед отправкой. Используй вымышленные данные, поскольку тестовый API доступен по HTTP. Для проверки в Jaeger укажи jaegerUrl через локальный port-forward, например http://127.0.0.1:16686.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://111.88.82.210" },
+    { "key": "username", "value": "" },
+    { "key": "password", "value": "" },
+    { "key": "email", "value": "" },
+    { "key": "phoneNumber", "value": "" },
+    { "key": "registerTestAccount", "value": "false" },
+    { "key": "accessToken", "value": "" },
+    { "key": "lastTraceId", "value": "" },
+    { "key": "jaegerUrl", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "Основная проверка",
+      "item": [
+        {
+          "name": "Доставки без токена — 401",
+          "request": {
+            "method": "GET",
+            "auth": { "type": "noauth" },
+            "url": "{{baseUrl}}/api/deliveries/my"
+          },
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": [
+              "pm.test('Защищённый маршрут требует токен', function () {",
+              "    pm.response.to.have.status(401);",
+              "});"
+            ] }
+          }]
+        },
+        {
+          "name": "Вход — сохранить accessToken",
+          "request": {
+            "method": "POST",
+            "auth": { "type": "noauth" },
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{{authPayload}}", "options": { "raw": { "language": "json" } } },
+            "url": "{{baseUrl}}/api/auth/login"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": { "type": "text/javascript", "exec": [
+                "pm.collectionVariables.set('accessToken', '');",
+                "const username = pm.variables.get('username');",
+                "const password = pm.variables.get('password');",
+                "if (!username || !password) {",
+                "    console.warn('Заполни username и password тестовой учётки в Variables');",
+                "    pm.execution.skipRequest();",
+                "}",
+                "pm.variables.set('authPayload', JSON.stringify({ username, password }));"
+              ] }
+            },
+            {
+              "listen": "test",
+              "script": { "type": "text/javascript", "exec": [
+                "pm.test('Вход успешен', function () {",
+                "    pm.response.to.have.status(200);",
+                "});",
+                "if (pm.response.code === 200) {",
+                "    const token = pm.response.json().accessToken;",
+                "    pm.test('Сервер выдал accessToken', function () {",
+                "        pm.expect(token).to.be.a('string').and.not.be.empty;",
+                "    });",
+                "    if (typeof token === 'string') pm.collectionVariables.set('accessToken', token);",
+                "}"
+              ] }
+            }
+          ]
+        },
+        {
+          "name": "Мои доставки — 200 и trace ID",
+          "request": {
+            "method": "GET",
+            "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{deliveryToken}}", "type": "string" }] },
+            "header": [{ "key": "traceparent", "value": "{{traceparent}}" }],
+            "url": "{{baseUrl}}/api/deliveries/my"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": { "type": "text/javascript", "exec": [
+                "const token = pm.collectionVariables.get('accessToken');",
+                "if (!token) {",
+                "    console.warn('Сначала выполни вход или регистрацию');",
+                "    pm.execution.skipRequest();",
+                "}",
+                "const makeId = () => pm.variables.replaceIn('{{$guid}}').replace(/-/g, '').toLowerCase();",
+                "const traceId = makeId();",
+                "const parentId = makeId().slice(0, 16);",
+                "pm.variables.set('deliveryToken', token);",
+                "pm.variables.set('traceparent', '00-' + traceId + '-' + parentId + '-01');",
+                "pm.collectionVariables.set('lastTraceId', traceId);",
+                "console.info('Jaeger trace ID:', traceId);"
+              ] }
+            },
+            {
+              "listen": "test",
+              "script": { "type": "text/javascript", "exec": [
+                "pm.test('Список доставок получен', function () {",
+                "    pm.response.to.have.status(200);",
+                "    pm.expect(pm.response.json()).to.be.an('array');",
+                "});"
+              ] }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Нагрузка — только чтение",
+      "description": "Для первого прогона выполни вход тестовой учёткой отдельно. Затем запусти только эту папку в режиме Performance, App, Fixed, 1 виртуальный пользователь, 1 минута. Перед каждым запросом скрипт ждёт 10 секунд.",
+      "item": [
+        {
+          "name": "Smoke — мои доставки",
+          "request": {
+            "method": "GET",
+            "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{accessToken}}", "type": "string" }] },
+            "url": "{{baseUrl}}/api/deliveries/my"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": { "type": "text/javascript", "exec": [
+                "// Один виртуальный пользователь делает не более одного запроса за 10 секунд.",
+                "await new Promise(resolve => setTimeout(resolve, 10000));",
+                "if (!pm.variables.get('accessToken')) {",
+                "    console.warn('Сначала выполни вход тестовой учёткой');",
+                "    pm.execution.skipRequest();",
+                "}"
+              ] }
+            },
+            {
+              "listen": "test",
+              "script": { "type": "text/javascript", "exec": [
+                "pm.test('Список доставок получен', function () {",
+                "    pm.response.to.have.status(200);",
+                "    pm.expect(pm.response.json()).to.be.an('array');",
+                "});"
+              ] }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Дополнительно",
+      "item": [
+        {
+          "name": "Зарегистрировать тестовую учётку",
+          "request": {
+            "description": "Создаёт учётную запись в Friendlivery. Заполни username, password, email, phoneNumber и установи registerTestAccount=true в Variables коллекции. Для новой учётки задай уникальные тестовые логин, email и телефон.",
+            "method": "POST",
+            "auth": { "type": "noauth" },
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{{authPayload}}", "options": { "raw": { "language": "json" } } },
+            "url": "{{baseUrl}}/api/auth/register"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": { "type": "text/javascript", "exec": [
+                "if (pm.collectionVariables.get('registerTestAccount') !== 'true') {",
+                "    console.warn('Для явной регистрации установи registerTestAccount=true в Variables');",
+                "    pm.execution.skipRequest();",
+                "}",
+                "const fields = ['username', 'password', 'email', 'phoneNumber'];",
+                "const payload = Object.fromEntries(fields.map(key => [key, pm.variables.get(key)]));",
+                "if (fields.some(key => !payload[key])) {",
+                "    console.warn('Заполни username, password, email и phoneNumber');",
+                "    pm.execution.skipRequest();",
+                "}",
+                "pm.collectionVariables.set('registerTestAccount', 'false');",
+                "pm.collectionVariables.set('accessToken', '');",
+                "pm.variables.set('authPayload', JSON.stringify(payload));"
+              ] }
+            },
+            {
+              "listen": "test",
+              "script": { "type": "text/javascript", "exec": [
+                "pm.test('Тестовая учётка создана', function () {",
+                "    pm.expect(pm.response.code).to.be.oneOf([200, 201]);",
+                "});",
+                "if ([200, 201].includes(pm.response.code)) {",
+                "    const token = pm.response.json().accessToken;",
+                "    pm.test('Сервер выдал accessToken', function () {",
+                "        pm.expect(token).to.be.a('string').and.not.be.empty;",
+                "    });",
+                "    if (typeof token === 'string') pm.collectionVariables.set('accessToken', token);",
+                "}"
+              ] }
+            }
+          ]
+        },
+        {
+          "name": "Найти последний запрос в Jaeger",
+          "request": {
+            "description": "Укажи адрес Jaeger, доступный через локальный port-forward, в jaegerUrl. Выполни после «Мои доставки», когда спаны успеют экспортироваться.",
+            "method": "GET",
+            "auth": { "type": "noauth" },
+            "url": "{{jaegerUrl}}/api/traces/{{lastTraceId}}"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": { "type": "text/javascript", "exec": [
+                "if (!pm.variables.get('jaegerUrl') || !pm.collectionVariables.get('lastTraceId')) {",
+                "    console.warn('Укажи jaegerUrl и выполни запрос «Мои доставки»');",
+                "    pm.execution.skipRequest();",
+                "}"
+              ] }
+            },
+            {
+              "listen": "test",
+              "script": { "type": "text/javascript", "exec": [
+                "pm.test('Один trace содержит gateway и delivery-service', function () {",
+                "    pm.response.to.have.status(200);",
+                "    const traceId = pm.collectionVariables.get('lastTraceId');",
+                "    const trace = pm.response.json().data.find(item => item.traceID === traceId);",
+                "    pm.expect(trace, 'Трасса по этому ID').to.exist;",
+                "    const services = Object.values(trace.processes).map(process => process.serviceName);",
+                "    pm.expect(services).to.include.members(['api-gateway', 'delivery-service']);",
+                "});"
+              ] }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
